@@ -77,7 +77,7 @@ The keys of `sites` are IIS site names, with an application under a site written
 | `overwriteConfig` | When `true`, the environment config (see the `aca deploy` section) is overwritten as a whole with the package's copy like any other file, without listing it in `exclude`: for projects that keep no environment values in that file, such as keeping them all in files that `configSource` points to and that are listed in `exclude` |
 | `stage` | Names the staging site: this site only takes the package that was the latest successful deploy on the staging site, and not once the staging site has rolled it back; `--skip-stage` skips this requirement. `--from-stage` deploys exactly that package; given a local path, aca compares the zip it would upload, so a rebuild is a different package, and both sides must use the same kind of input: both a directory, or both the same zip file |
 | `keep` | How many backups of the site each server keeps, 5 by default; `rollback` can undo at most that many of the latest deploys |
-| `clb` | ID of the Classic Load Balancer (CLB) instance in front of the site: before `deploy` or `rollback` works on each server, aca takes it out of the load balancer; see `aca deploy` |
+| `clb` | ID of the Classic Load Balancer (CLB) instance in front of the site, which must forward the site's requests through its default server group: before `deploy` or `rollback` works on each server, aca takes it out of the load balancer; see `aca deploy` |
 | `project`<br>`note` | Only shown by `aca sites` and `aca services`, to help find the right site or service |
 
 The keys of `services` are Windows service names (the ones `sc query` lists, not the display names). The fields are the same as for a site, without `stage` and `clb`, plus a required `dir`: the installation directory on the servers; aca checks that the program the service runs (its executable, or for a service started by `dotnet.exe`, the `.dll` after it) really is inside it and refuses to deploy otherwise.
@@ -280,13 +280,12 @@ The environment config is a site's `web.config` or a service's `<executable>.exe
   - **An http binding comes first**; a redirect to one of the site's own https bindings is followed to that binding, without validating the certificate. A site without an http binding is checked over an https binding.
   - **A redirect to another site** (such as a separate site that only redirects) leaves just the redirect's status code, which says nothing about whether the application started.
 - **aca deploys the servers one at a time** and stops at the first failure; servers already deployed are not rolled back automatically.
-- **For a site with `clb`, aca takes each server out of the load balancer before deploying to it**: it sets the server's weight in the CLB default server group to 0, so the CLB sends it no requests while the site is stopped; once the server deploys successfully, aca restores the weight and moves on to the next one.
+- **For a site with `clb`, aca takes each server out of the load balancer before deploying to it**: it sets the server's weight in the CLB default server group to 0, so the CLB sends it no requests while the site is stopped (including those for other sites on this default server group); once the server deploys successfully, aca restores the weight and moves on to the next one.
   - **aca only takes a server out while another server in the default server group is taking traffic** (weight above 0, every enabled health check normal): when every other server has weight 0, aca reports an error and stops right away; when some have weight but their health checks haven't recovered yet, it waits up to 5 minutes.
   - **aca leaves a server whose weight is already 0 as it is**, and deploys to it as usual.
   - **A server that fails after its site was stopped stays out of the load balancer**: the CLB health check may not probe this site, so putting it back could send users to a site that didn't start or was broken by the deploy. A server that fails before its site is stopped (say, disk space ran out again) is put back.
-  - **Only the default server group is handled**: for a site whose traffic goes through a VServer group via forwarding rules, taking servers out of the default server group does nothing.
   - **Weights only affect new connections**: layer-7 (HTTP/HTTPS) listeners open a new connection to the server for every request, so they are not affected; connections already established through layer-4 (TCP/UDP) listeners stay on the server and break when its site stops.
-  - **Only one `deploy` or `rollback` runs on a CLB at a time**: for a site with `clb`, aca holds the lease (below) on the CLB as well as on the site, so deploying another site on the same CLB fails until the run is over.
+  - **Sites with the same `clb` can't be deployed or rolled back at the same time**: aca holds the lease (below) on the CLB as well as on the site.
 
 #### Leases and locks
 
