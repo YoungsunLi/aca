@@ -158,7 +158,7 @@ aca deploy "Default Web Site" ./MyApp.zip -m "release-2026-09"  # deploy another
 aca deploy "Default Web Site" --from-stage -m "release-2026-09"  # deploy the package the staging site last deployed
 aca deploy MyApp.Worker -m "release-2026-09"    # deploy a Windows service, same options as a site
 aca deploy "Default Web Site/api" ./api -m "release-2026-09"  # deploy an application under a site
-aca status "Default Web Site"                   # newest file time, a service's state + last 5 deploy/rollback entries of each server
+aca status "Default Web Site"                   # state, newest file time + last 5 deploy/rollback entries of each server
 aca status                                      # a line per server for every site and service: state, newest file time, last deploy/rollback
 aca rollback "Default Web Site" --check         # the backups each server still has, their size, and which deploys would be undone
 aca rollback "Default Web Site"                 # roll back the latest deploy

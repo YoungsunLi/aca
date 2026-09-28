@@ -6,11 +6,7 @@ for ($i = 0; $i -lt $targets.Count; $i++) {
   try {
     $web = if ($dir) { $null } else { Get-AcaSite $name }
     $root = if ($dir) { Get-AcaServiceRoot $name $dir } else { Get-AcaRoot $web }
-    # 站点开着不等于应用池开着：应用池里的程序接连崩溃，IIS 会停掉应用池
-    $state = if (-not $web) { [string](Get-AcaService $name).Status } elseif ($web.State -ne 'Started') { $web.State } else {
-      $pool = (Get-WebAppPoolState -Name $web.applicationPool).Value
-      if ($pool -eq 'Started') { 'Started' } else { "Started, app pool $pool" }
-    }
+    $state = Get-AcaState $web $name
     $newest = Get-AcaNewestFile $web $root
     $log = "$(Get-AcaBase $web $root).aca-log.txt"
     $last = if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -Last 1 }

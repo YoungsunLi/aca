@@ -158,7 +158,7 @@ aca deploy "Default Web Site" ./MyApp.zip -m "release-2026-09"  # 发别的目�
 aca deploy "Default Web Site" --from-stage -m "release-2026-09"  # 直接发预发布站最近一次发布的那个包
 aca deploy MyApp.Worker -m "release-2026-09"    # 发 Windows 服务，参数和站点一样
 aca deploy "Default Web Site/api" ./api -m "release-2026-09"  # 发站点下的应用程序
-aca status "Default Web Site"                   # 每台服务器上最新的文件时间、服务的运行状态和最近 5 条发布/回退记录
+aca status "Default Web Site"                   # 每台服务器上的状态、最新的文件时间和最近 5 条发布/回退记录
 aca status                                      # 每个站点和服务在每台服务器上一行：状态、最新文件时间、最后一条发布/回退记录
 aca rollback "Default Web Site" --check         # 每台服务器上还留着哪几次发布的备份、占多少空间、会撤掉哪几次
 aca rollback "Default Web Site"                 # 回退最近一次发布
