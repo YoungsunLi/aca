@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { Config } from './config.ts';
 import { Ecs, records, type RunResult } from './ecs.ts';
+import { targetLease } from './lease.ts';
 import { uploadEncrypted } from './oss.ts';
 import { renderScript } from './ps.ts';
 
@@ -66,7 +67,6 @@ export async function* replaceCert(cfg: Config, source: CertSource, { check = fa
   // aca 加密用的密钥和 PFX 密码一样随脚本走
   const pfx = source.kind === 'pfx' ? await uploadEncrypted(cfg, 'certs', source.bytes) : undefined;
   try {
-    const ecs = new Ecs(cfg);
     const instances = certInstances(cfg);
     // 换证书前后各握手一遍所有绑定，绑定多、有的握手卡到超时时 300 秒不够
     const timeout = 1800;
@@ -76,7 +76,14 @@ export async function* replaceCert(cfg: Config, source: CertSource, { check = fa
         PASSWORD: source.kind === 'pfx' ? source.password : '', THUMBPRINT: source.kind === 'thumbprint' ? source.thumbprint : '',
         CHECK_ONLY: String(check), FORCE: String(force), TIMEOUT: String(timeout),
       }, ['tls', 'certcommon']);
-      const r = await ecs.runPowerShell(name, script, timeout);
+      // 换到一半被 aca reboot 打断，这台服务器就换不回旧证书
+      const held = check ? undefined : await targetLease(cfg, 'certs replace', { servers: [name] });
+      let r: RunResult;
+      try {
+        r = await new Ecs(cfg, held).runPowerShell(name, script, timeout);
+      } finally {
+        await held?.release();
+      }
       yield [name, r];
       if (r.status !== 'Success') throw new Error(`${name}: ${check ? 'check' : 'replace'} failed, ${instances.length - i - 1} remaining server(s) not processed`);
     }

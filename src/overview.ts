@@ -7,23 +7,29 @@ export const HOME_WAIT = 130;
 
 /** 每个站点和服务在每台服务器上一行：目标、服务器、状态、最新文件的时间、最后一条发布或回退记录；查不了的，状态是 ERROR: 原因 */
 export async function overview(cfg: Config): Promise<string[][]> {
-  // 服务带上目录，脚本靠它分辨站点和服务
-  const targets = [...Object.keys(cfg.sites), ...Object.keys(cfg.services)].map((name) => {
-    const target = getTarget(cfg, name);
-    return { name, instances: target.instances, line: target.kind === 'service' ? `${name}\t${target.dir}` : name };
-  });
+  const targets = [...Object.keys(cfg.sites), ...Object.keys(cfg.services)].map((name) => ({ name, instances: getTarget(cfg, name).instances }));
   // 一台服务器只跑一次，查完它上面所有的目标
-  const onServer = new Map<string, typeof targets>();
-  for (const t of targets) for (const instance of t.instances) onServer.set(instance, [...onServer.get(instance) ?? [], t]);
+  const here = new Map<string, string[]>();
+  for (const t of targets) for (const instance of t.instances) here.set(instance, [...here.get(instance) ?? [], t.name]);
   const ecs = new Ecs(cfg);
-  const instances = [...onServer.keys()];
-  // 一台服务器查不了（比如关着机）不耽误看别的
-  const results = await inParallel(cfg, instances, (instance) => {
-    const here = onServer.get(instance)!;
-    return ecs.runPowerShell(instance, renderScript('overview', { TARGETS: here.map((t) => t.line).join('\n') }, [...targetLibs(cfg, ...here.map((t) => t.name)), 'inspect', 'newest', 'tls', 'state']), 300 + HOME_WAIT * here.filter((t) => Object.hasOwn(cfg.sites, t.name)).length).catch((e: Error) => e);
+  const instances = [...here.keys()];
+  const rows = await inParallel(cfg, instances, (instance) => onServer(cfg, ecs, instance, here.get(instance)!, true));
+  const byInstance = new Map(instances.map((instance, i) => [instance, rows[i]]));
+  return targets.flatMap((t) => t.instances.map((instance) => [t.name, instance, ...byInstance.get(instance)![here.get(instance)!.indexOf(t.name)]]));
+}
+
+/** 一台服务器上这些目标各一行：状态、最新文件的时间、最后一条发布或回退记录；files 为 false 时后两列是 - */
+export async function onServer(cfg: Config, ecs: Ecs, instance: string, names: string[], files: boolean): Promise<string[][]> {
+  // 服务带上目录，脚本靠它分辨站点和服务
+  const lines = names.map((name) => {
+    const target = getTarget(cfg, name);
+    return target.kind === 'service' ? `${name}\t${target.dir}` : name;
   });
-  const lookups = new Map(instances.map((instance, i) => [instance, lookup(results[i])]));
-  return targets.flatMap((t) => t.instances.map((instance) => [t.name, instance, ...lookups.get(instance)!(onServer.get(instance)!.indexOf(t))]));
+  const sites = names.filter((name) => Object.hasOwn(cfg.sites, name)).length;
+  // 一台服务器查不了（比如关着机）不耽误看别的
+  const r = await ecs.runPowerShell(instance, renderScript('overview', { TARGETS: lines.join('\n'), FILES: String(files) }, [...targetLibs(cfg, ...names), 'inspect', 'newest', 'tls', 'state']), 300 + HOME_WAIT * sites).catch((e: Error) => e);
+  const row = lookup(r);
+  return names.map((_, i) => row(i));
 }
 
 function lookup(r: RunResult | Error): (index: number) => string[] {

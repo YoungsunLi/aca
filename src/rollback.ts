@@ -54,10 +54,10 @@ export function printPlan(plan: RollbackPlan) {
 }
 
 export async function* rollback(cfg: Config, name: string, deployId?: string): AsyncGenerator<[string, RunResult]> {
+  const target = getTarget(cfg, name);
   // 计划在租约里算：算完之后别人再发一版，回退就会拿这次发布的备份去盖他那一版
-  const held = await targetLease(cfg, name, `rollback ${name}`);
+  const held = await targetLease(cfg, `rollback ${name}`, { names: [name], servers: target.instances });
   try {
-    const target = getTarget(cfg, name);
     const plan = await planRollback(cfg, name, deployId);
     printPlan(plan);
     const ecs = new Ecs(cfg, held);

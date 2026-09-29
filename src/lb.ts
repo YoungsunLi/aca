@@ -25,7 +25,7 @@ export interface Group {
   settle(member: Member): Promise<unknown>;
 }
 
-type TakenOut = { putBack(): Promise<void>; leaveOut(): void };
+export type TakenOut = { putBack(): Promise<void>; leaveOut(): void };
 
 export const isWeight = (weight: number) => Number.isInteger(weight) && weight > 0 && weight <= 100;
 

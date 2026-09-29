@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { hostname, userInfo } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { type Config, getTarget, lbRef } from './config.ts';
+import { type Config, getTarget, instanceId, lbRef } from './config.ts';
 import { list, readJson, remove, upload } from './oss.ts';
 
 /** 别人超过这么久没见着续约就把租约抢走 */
@@ -16,7 +16,8 @@ const STALE = 3_600_000;
 /** 两个 aca 同时开跑会互相看见、一起退回重试，这是重试的时限 */
 const RETRY = 30_000;
 
-type Holder = { by: string; host: string; what: string; since: string; held: boolean };
+/** shared：共享的持有者之间互不冲突 */
+type Holder = { by: string; host: string; what: string; since: string; held: boolean; shared: boolean };
 type Stamp = { mono: number; wall: number };
 const stamp = (): Stamp => ({ mono: performance.now(), wall: Date.now() });
 // 两种钟取大的那个：时钟被往回调会让 Date.now() 算少，休眠的时间不计进 performance.now()，两种都会让自己以为租约还有效
@@ -24,19 +25,32 @@ const since = (s: Stamp) => Math.max(performance.now() - s.mono, Date.now() - s.
 /** check：续不上租约时抛错。每动一台服务器前调一次，别在接手的那个 aca 手底下接着改 */
 export type Lease = { check(): void; release(): Promise<void> };
 
-/** 发布、回退整轮持有；站点配了负载均衡的连它的服务器组一起持有，同一个组里别的站点得排队 */
-export async function targetLease(cfg: Config, name: string, what: string): Promise<Lease> {
+/**
+ * 发布、回退整轮持有；站点配了负载均衡的连它的服务器组一起持有，同一个组里别的站点得排队。
+ * 重启服务器要停它上面的每个目标，names 是这些目标，共用的站点、服务器组只占一次。
+ * 服务器另有租约：发布、回退、换证书共享它们要动的服务器（servers），互不妨碍；重启独占（restart），和它们都互斥。
+ * 站点的租约挡不住别的配置在这台服务器上发的站点，证书绑定也不归哪个站点；重启脚本退出时服务器本机的锁就放了，到真正关机前还有几秒
+ */
+export async function targetLease(cfg: Config, what: string, { names = [], servers = [], restart }: { names?: string[]; servers?: string[]; restart?: string }): Promise<Lease> {
+  // 先服务器、再站点、再应用、最后服务器组，顺序固定：两个 aca 各拿到一个再互等就是死锁
+  // 统一小写：IIS 站点名和服务名都不分大小写，两份配置写成 App 和 app 就会各拿各的租约
+  const targets = names.map((name) => ({ name, target: getTarget(cfg, name) }));
+  // 按实例 ID 占：别名和 ID 指的是同一台
+  const server = (instance: string) => `server/${instanceId(cfg.instances, instance)}`;
+  const shared = new Set(servers.map(server));
+  const scopes = new Set([
+    ...restart ? [server(restart)] : [],
+    ...shared,
+    ...targets.flatMap(({ name, target }) => {
+      // 停站点会连带停掉站点下的应用，发应用时连站点一起占着
+      const site = name.split('/')[0];
+      return [...target.kind === 'site' && site !== name ? [`site/${encodeURIComponent(site.toLowerCase())}`] : [], `${target.kind}/${encodeURIComponent(name.toLowerCase())}`];
+    }),
+    ...targets.flatMap(({ target }) => (target.kind === 'site' && lbRef(target)?.scope) || []),
+  ]);
   const held: Lease[] = [];
   try {
-    // 先站点、再应用、最后服务器组，顺序固定：两个 aca 各拿到一个再互等就是死锁
-    // 统一小写：IIS 站点名和服务名都不分大小写，两份配置写成 App 和 app 就会各拿各的租约
-    const target = getTarget(cfg, name);
-    // 停站点会连带停掉站点下的应用，发应用时连站点一起占着
-    const site = name.split('/')[0];
-    if (target.kind === 'site' && site !== name) held.push(await acquire(cfg, `site/${encodeURIComponent(site.toLowerCase())}`, what));
-    held.push(await acquire(cfg, `${target.kind}/${encodeURIComponent(name.toLowerCase())}`, what));
-    const lb = target.kind === 'site' ? lbRef(target) : undefined;
-    if (lb) held.push(await acquire(cfg, lb.scope, what));
+    for (const scope of scopes) held.push(await acquire(cfg, scope, what, shared.has(scope)));
   } catch (e) {
     await release(held);
     throw e;
@@ -49,10 +63,10 @@ export async function targetLease(cfg: Config, name: string, what: string): Prom
 
 const release = async (held: Lease[]) => { for (const l of held) await l.release(); };
 
-async function acquire(cfg: Config, scope: string, what: string): Promise<Lease> {
+async function acquire(cfg: Config, scope: string, what: string, shared: boolean): Promise<Lease> {
   const prefix = `${cfg.oss.prefix ?? ''}lease/${cfg.region}/${scope}/`;
   const key = prefix + randomBytes(8).toString('hex');
-  const me: Holder = { by: userInfo().username, host: hostname(), what, since: new Date().toISOString(), held: false };
+  const me: Holder = { by: userInfo().username, host: hostname(), what, since: new Date().toISOString(), held: false, shared };
   const started = stamp();
   for (;;) {
     // 自己那条从这一刻起在别人眼里开始变旧
@@ -60,7 +74,7 @@ async function acquire(cfg: Config, scope: string, what: string): Promise<Lease>
     let other: Holder | undefined;
     try {
       await write(cfg, key, me);
-      other = await liveOther(cfg, prefix, key);
+      other = await liveOther(cfg, prefix, key, shared);
       if (!other) {
         // 标成 held，后来的人看到就直接报错；看到没标的才知道是撞在同一刻、该退回重试
         const mine = { ...me, held: true };
@@ -86,7 +100,7 @@ async function acquire(cfg: Config, scope: string, what: string): Promise<Lease>
 
 // 写下自己那条，列一遍，只有自己一条还活着才算拿到：并发的两个都会看到对方、都退回去，
 // 所以不靠两台机器的时钟对齐，也不靠 x-oss-forbid-overwrite（bucket 开了版本控制它就失效）
-async function liveOther(cfg: Config, prefix: string, key: string): Promise<Holder | undefined> {
+async function liveOther(cfg: Config, prefix: string, key: string, shared: boolean): Promise<Holder | undefined> {
   const live: string[] = [];
   for (const o of await list(cfg, prefix)) {
     if (o.name === key) continue;
@@ -97,8 +111,9 @@ async function liveOther(cfg: Config, prefix: string, key: string): Promise<Hold
   for (const name of live) {
     // 读的时候已经不在，说明刚放掉，等于没这条
     const holder = await readJson<Holder>(cfg, name);
+    if (!holder || (shared && holder.shared)) continue;
     // 真正占着的那条优先报给用户，同时开跑的那条只说明该退回重试
-    if (holder?.held) return holder;
+    if (holder.held) return holder;
     first ??= holder;
   }
   return first;

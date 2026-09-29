@@ -34,7 +34,7 @@ export async function* deploy(cfg: Config, name: string, path: string | undefine
     throw new Error(`The policy of bucket ${cfg.oss.bucket} allows reading without credentials; point oss.bucket at a private bucket, or remove the statements that allow anonymous access`);
   }
   // 预检查不改服务器上的任何东西
-  const held = check ? undefined : await targetLease(cfg, name, `deploy ${name}`);
+  const held = check ? undefined : await targetLease(cfg, `deploy ${name}`, { names: [name], servers: instances });
   try {
     const deployId = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
     const ecs = new Ecs(cfg, held);

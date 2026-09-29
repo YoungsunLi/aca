@@ -77,7 +77,7 @@ The keys of `sites` are IIS site names, with an application under a site written
 | `overwriteConfig` | When `true`, the environment config (see the `aca deploy` section) is overwritten as a whole with the package's copy like any other file, without listing it in `exclude`: for projects that keep no environment values in that file, such as keeping them all in files that `configSource` points to and that are listed in `exclude` |
 | `stage` | Names the staging site: this site only takes the package that was the latest successful deploy on the staging site, and not once the staging site has rolled it back; `--skip-stage` skips this requirement. `--from-stage` deploys exactly that package; given a local path, aca compares the zip it would upload, so a rebuild is a different package, and both sides must use the same kind of input: both a directory, or both the same zip file |
 | `keep` | How many backups of the site each server keeps, 5 by default; `rollback` can undo at most that many of the latest deploys |
-| `clb`<br>`alb`<br>`nlb` | The load balancer server group the site's requests go through, at most one of the three: before `deploy` or `rollback` works on each server, aca takes it out of this group; see `aca deploy`. `clb` takes a Classic Load Balancer (CLB) instance ID (`lb-`, for its default server group) or vServer group ID (`rsp-`); `alb` and `nlb` take the ID of an Application or Network Load Balancer server group (`sgp-`) |
+| `clb`<br>`alb`<br>`nlb` | The load balancer server group the site's requests go through, at most one of the three: before `deploy`, `rollback` or `reboot` works on each server, aca takes it out of this group; see `aca deploy`. `clb` takes a Classic Load Balancer (CLB) instance ID (`lb-`, for its default server group) or vServer group ID (`rsp-`); `alb` and `nlb` take the ID of an Application or Network Load Balancer server group (`sgp-`) |
 | `project`<br>`note` | Only shown by `aca sites` and `aca services`, to help find the right site or service |
 
 The keys of `services` are Windows service names (the ones `sc query` lists, not the display names). The fields are the same as for a site, without `stage` and the three load balancer fields, plus a required `dir`: the installation directory on the servers; aca checks that the program the service runs (its executable, or for a service started by `dotnet.exe`, the `.dll` after it) really is inside it and refuses to deploy otherwise.
@@ -150,6 +150,8 @@ aca events "Default Web Site"                   # the latest 20 Windows events a
 aca events MyApp.Worker --since 2h              # the service's events of the last 2 hours
 aca diff "Default Web Site"                     # compare the files on every server by content hash and list the ones that differ
 aca diff "Default Web Site" bin                 # compare one directory under the site directory only
+aca reboot web1 web2 --check                    # restart nothing; list the sites and services to check and the load balancers to take the servers out of
+aca reboot web1 web2                            # restart web1, then web2 once web1's sites and services are back up
 ```
 
 **Deploy and roll back**
@@ -200,7 +202,7 @@ aca runs any PowerShell on the server as SYSTEM and prints the output when it fi
 - **By default a failing PowerShell command only reports an error** and the exit code stays 0; start the script with `$ErrorActionPreference = 'Stop'` to make any error a failure.
 - **The script can't contain characters outside GBK** (e.g. emoji, ✓, ä); aca refuses to send it: on servers whose system locale is not English (United States), the Cloud Assistant client converts the script to GBK and, if a character doesn't convert, runs an empty script and still reports success.
 - **On Server 2012 and 2012 R2 a script waiting for input (a missing mandatory parameter, `Read-Host`, a confirmation prompt) hangs until the timeout**.
-- **If the script exits with 3010 or 3009, the Cloud Assistant client restarts or shuts down the server right after**: installers often return 3010 to ask for a restart, so don't pass their exit code on with `exit`.
+- **If the script exits with 3010 or 3009, the Cloud Assistant client restarts or shuts down the server right after**: installers often return 3010 to ask for a restart, so don't pass their exit code on with `exit`; restart with `aca reboot` after installing.
 - **The script plus the prefix aca adds must fit in 24 KB after base64** (about 18 KB of plain English text; with `-o`, aca also sends the upload code and a signed URL, which leave 2 to 5 KB less).
 - **Output beyond the Cloud Assistant limit (24 KB) keeps only its beginning and end**, and aca reports before the output how many bytes were dropped from the middle. For lists and query results you need in full, add `-o <local file>`: the script's output isn't printed but saved to that file through OSS (if the script fails, what it output before failing), encrypted and deleted after reading like `aca pull`; errors, warnings and `Write-Host` still print; if the local file already exists, aca refuses to overwrite it. To read a whole file on the server, use `aca pull`.
 - **Change site files with `aca deploy`**: whatever you change with `aca run` has no backup, and `aca rollback` can't undo it.
@@ -303,6 +305,7 @@ The environment config is a site's `web.config` or a service's `<executable>.exe
 #### Leases and locks
 
 - **Only one `deploy` or `rollback` runs on a site or service at a time**: aca holds a lease for the whole run, and the other one fails right away, naming who holds it, on which machine and since when.
+  - **aca also holds a lease on every server it works on**: deploys and rollbacks of different sites still run side by side, and only exclude an `aca reboot` of that server, including sites deployed with another config.
   - The lease is an object under `<oss.prefix>lease/` on OSS, renewed every 30 seconds while held; it expires 3 minutes after aca is killed, so there is nothing to unlock by hand, and aca stops before the next server once it has gone nearly 2 minutes without a successful renewal.
   - **It only works between aca installs configured with the same bucket and `oss.prefix`**: that is where the lease lives, and an aca pointed at another bucket cannot see it, so both would deploy at once.
   - **The lease covers the aca run, not a script already handed to Cloud Assistant**: once aca is killed, the script still runs to the end on the server (up to 30 minutes for a deploy) while the lease expires after 3; check with `aca status` before touching that site again.
@@ -344,9 +347,20 @@ On each server, aca restores the files a deploy overwrote, deletes the files and
 
 ### `aca lb`
 
-Run `aca lb <site>` to list the weight of each server of the site in its load balancer server group, with the original weight noted for any server aca took out and hasn't put back; run `aca lb restore <site> <instance>` to set that server's weight back to the original. `restore` takes the same lease as a deploy, so it fails while the site is being deployed: the server may be stopped right then.
+Run `aca lb <site>` to list the weight of each server of the site in its load balancer server group, with the original weight noted for any server aca took out and hasn't put back; run `aca lb restore <site> <instance>` to set that server's weight back to the original. `restore` takes the same lease as a deploy or a restart, so it fails while the site is being deployed or its server restarted: the server may be stopped right then.
 
 - **The original weight is recorded on this machine under `~/.aca/clb/`, `~/.aca/alb/` or `~/.aca/nlb/`**: aca records it before taking a server out and deletes it once the server is back. On another machine, or for a server aca didn't take out, there is no record, so give the weight with `--weight`.
+
+### `aca reboot`
+
+After installing something that needs a restart, such as .NET Framework or Windows updates, restart servers with `aca reboot <instance...>`, naming them as for `aca run`. aca restarts them in the order given, one server at a time, and moves on only once that server is back:
+
+- **Where configured sites on this server have a load balancer, aca first takes the server out of those server groups**, by the same rules as a deploy; a server without one is restarted right away. Load balancers of sites that aren't in the config are unknown to aca and left alone.
+- **It has the Cloud Assistant client restart the server** and waits for its boot time to change, which marks the restart done; after 60 minutes without that, aca reports an error: a restart after installing updates installs them both before shutting down and while starting up.
+- **Then it checks the configured sites and services on the server, and whether Windows has finished installing updates, again and again**, and reports an error if the server isn't back after 15 minutes of checking (services set to Automatic (Delayed Start) start two or three minutes after boot): a site by the deploy rule, not back if its home page is 5xx or unreachable and differs from before the restart; a service not back if it was running before and isn't now; and after a cumulative update, Windows restarts once more on its own after the first boot, so the server isn't back while the update markers in the registry (`RebootPending`, `PackagesPending`, `RebootRequired`) are still there. aca puts the server back into the load balancers only once all are back, and doesn't restart a server where a site or service can't be read before the restart.
+- **When a server isn't back, aca stops with an error**, leaving the servers after it alone; if it was taken out of load balancers, it stays out: once you've looked into it, put it back with `aca lb restore`.
+- **A restart excludes deploys, rollbacks and certificate replacements on this server**, whichever starts second gets an error, including sites deployed with another config; aca also holds the leases of those sites and services, so deploying or rolling them back on other servers during the restart gets an error too. If a deploy, rollback or certificate replacement script is still running on the server, aca doesn't restart it, and a server taken out of load balancers stays out.
+- **`--check` restarts nothing**: it lists the sites and services aca would check on each server, with their state now, and the server's weight in the server groups it would be taken out of.
 
 ### `aca certs`
 
@@ -362,7 +376,7 @@ On the same servers, aca switches every HTTPS binding that uses a certificate wi
 - **`--from-cloud <certificate ID>` takes the certificate from Certificate Management Service**: `aca certs cloud` lists the IDs, aca downloads the PEM and builds the PFX on this machine with a password of its own, so no `--password-file`.
 - **It switches http.sys binding entries, not sites**: non-SNI bindings share one IP:port entry, so switching one of those sites switches them all; `--check` lists the sites on each entry.
 - **aca switches the servers one at a time**, with a handshake on the server itself for each HTTPS binding of the running sites before and after: every binding that served a certificate with that name must serve the new one afterwards, and one whose host name matched or whose chain the server trusted must still do so; otherwise that server switches back to the old certificates and aca stops there, leaving servers already switched as they are.
-- **Only one `certs replace` at a time can switch certificates on a server**; the lock is an exclusive handle on `%ProgramData%\aca-certs.aca-lock`.
+- **Only one `certs replace` at a time can switch certificates on a server**; the lock is an exclusive handle on `%ProgramData%\aca-certs.aca-lock`. While `aca reboot` is restarting the server, aca reports an error and switches nothing there: both hold the same lease.
 - **A certificate that is not valid now is refused**, and so is one that does not expire later than the one it replaces, as it is most likely the wrong file; to switch back, pass the old certificate's thumbprint instead of a PFX and add `-f`.
 - **Entries carrying http.sys settings beyond the IIS defaults** (client certificate negotiation, revocation checks and the like) are left alone: switching would drop those settings, so switch them by hand.
 - **The PFX is encrypted with a one-time key**, reaches the servers through OSS and is deleted once all servers are done: a private key can't go into RunCommand, whose content shows up in the Cloud Assistant invocation history. The PFX password is read from `--password-file` and, like the decryption key, does stay in that history.
@@ -383,6 +397,6 @@ On the same servers, aca switches every HTTPS binding that uses a certificate wi
 ## Disclaimer
 
 > [!CAUTION]
-> aca stops and overwrites production sites. Get it working on a test site first, run `--check` before every deploy, and keep the AccessKey safe.
+> aca stops and overwrites production sites, and restarts servers. Get it working on a test site first, run `--check` before every deploy, and keep the AccessKey safe.
 
 This software is provided "as is" under the MIT license, without warranty of any kind; see [LICENSE](LICENSE).

@@ -129,8 +129,9 @@ try {
   $now = Get-Date
   if ($new.NotBefore -gt $now -or $new.NotAfter -le $now) { throw "The new certificate is not valid now, only from $($new.NotBefore.ToString('yyyy-MM-dd HH:mm')) to $($new.NotAfter.ToString('yyyy-MM-dd HH:mm'))" }
 
-  # 两个 certs replace 同时跑，各自的握手检查会看到对方换上的证书而把它换回去；锁从找条目一直握到换完或换回
-  if (-not $checkOnly) { $lock = Lock-Aca (Join-Path $env:ProgramData 'aca-certs') 'Another aca certs replace is running on this server; retry after it finishes' }
+  # 两个 certs replace 同时跑，各自的握手检查会看到对方换上的证书而把它换回去；锁从找条目一直握到换完或换回。
+  # 服务器上那把共享着拿：aca reboot 独占它，换到一半被重启打断就换不回旧证书
+  if (-not $checkOnly) { $lock = @((Lock-Aca (Join-Path $env:ProgramData 'aca-server') 'aca is restarting this server; retry after it is back' $true), (Lock-Aca (Join-Path $env:ProgramData 'aca-certs') 'Another aca certs replace is running on this server; retry after it finishes')) }
   # 按 http.sys 的条目换、不按站点：不带 SNI 的绑定共用一个 IP:端口 条目，换一个站就连带同条目的所有站
   $targets = @(Get-ChildItem IIS:\SslBindings | Where-Object { $_.Thumbprint -and $_.Thumbprint -ne $new.Thumbprint } | ForEach-Object {
     $old = Get-Item -LiteralPath "Cert:\LocalMachine\$($_.Store)\$($_.Thumbprint)" -ErrorAction SilentlyContinue
@@ -157,6 +158,6 @@ try {
   Switch-AcaCert $targets $new $before
   "OK: $($targets.Count) http.sys binding(s) switched to $($new.Thumbprint); the old certificates stay in the store"
 } finally {
-  if ($lock) { $lock.Close() }
+  if ($lock) { $lock | ForEach-Object { $_.Close() } }
   Remove-Item -LiteralPath $download -Force -ErrorAction SilentlyContinue
 }

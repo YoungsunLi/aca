@@ -1,6 +1,6 @@
 ---
 name: aca
-description: 用 aca CLI 管理阿里云 ECS（Windows Server）并把站点发布到 IIS、把程序发布到 Windows 服务。当用户要求列出服务器、盘点服务器上的站点和服务、排查服务器的问题或给服务器做体检（磁盘、进程、端口、补丁、备份等）、在服务器上执行 PowerShell、看服务器上的日志、拉取文件或把文件传到服务器上、查当前版本、比对几台服务器上的文件、查或换 SSL 证书、或发布/回退 IIS 站点和 Windows 服务时使用。
+description: 用 aca CLI 管理阿里云 ECS（Windows Server）并把站点发布到 IIS、把程序发布到 Windows 服务。当用户要求列出服务器、盘点服务器上的站点和服务、排查服务器的问题或给服务器做体检（磁盘、进程、端口、补丁、备份等）、在服务器上执行 PowerShell、看服务器上的日志、拉取文件或把文件传到服务器上、查当前版本、比对几台服务器上的文件、查或换 SSL 证书、重启服务器、或发布/回退 IIS 站点和 Windows 服务时使用。
 ---
 
 # aca：阿里云 ECS / IIS 与 Windows 服务发布
@@ -14,6 +14,7 @@ description: 用 aca CLI 管理阿里云 ECS（Windows Server）并把站点发�
 - 不改站点和服务的直接做：`instances`、`discover`、`sites`、`services`、`status`、`logs`、`events`、`diff`、`certs`、`certs cloud`、`lb`、`pull`、各命令的 `--check`，以及 `aca run` 里只查询不改动的脚本。
 - 会改服务器的只在用户本轮明确要求时做：`deploy`、`rollback` 按下面的发布流程确认；
   `lb restore` 会让负载均衡重新把请求转给这台服务器，先确认它上面的站点正常，用户同意后再放回；
+  `reboot` 会停掉服务器上所有的站点和服务，先 `--check`，把它列出的站点、服务和要摘的负载均衡给用户看，确认后再重启；
   `certs replace` 先 `--check`，把每台服务器要换的条目和条目上的站点给用户看，确认后再换；
   `aca run` 里写文件、改 IIS 或服务、装东西、重启之类的命令，脚本先备份要改的东西，执行前把目标服务器、完整脚本和退回用的脚本给用户看，用户确认后再执行；
   `aca push` 执行前把目标服务器、本机文件和服务器上的路径给用户确认；
@@ -41,7 +42,7 @@ description: 用 aca CLI 管理阿里云 ECS（Windows Server）并把站点发�
   脚本先写进系统临时目录下的一个 UTF-8 文件再用 `--file` 发，不要写在命令行上：命令行上的脚本先经本机 shell 处理，`$`、引号、换行都可能被悄悄改掉。
   出错但没抛异常的命令退出码仍是 0，结果要紧时脚本开头加 `$ErrorActionPreference = 'Stop'`。
   脚本里别用 emoji、✓ 这类 GBK 没有的字符，aca 会拒绝发送。
-  Server 2012、2012 R2 上脚本等输入（缺必填参数、`Read-Host`、确认提示）会挂到超时；以 3010 或 3009 退出会让云助手客户端接着重启或关掉服务器，装完东西别把安装程序的退出码原样 `exit` 出去。
+  Server 2012、2012 R2 上脚本等输入（缺必填参数、`Read-Host`、确认提示）会挂到超时；以 3010 或 3009 退出会让云助手客户端接着重启或关掉服务器，装完东西别把安装程序的退出码原样 `exit` 出去，要重启用 `aca reboot`。
   输出超过 24 KB 时云助手只保留开头和结尾、丢掉中间（aca 在输出前提示丢了多少字节），要读的输出在脚本里先筛选；
   清单、哈希、查询结果这类要拿全的加 `-o <本地文件>`：脚本的输出存进这个文件、不打印，不受这个上限，错误、警告和 `Write-Host` 照常打印；
   以非 0 退出时文件里只有失败前的部分。要解析的数据在脚本里写成 TSV、CSV 或 JSON 字符串：对象按控制台宽度排成表格，长的列会被截断。
@@ -102,6 +103,10 @@ description: 用 aca CLI 管理阿里云 ECS（Windows Server）并把站点发�
 - `aca lb <站点>` — 配了负载均衡（`clb`、`alb`、`nlb`）的站点每台服务器在服务器组里的权重，0 就是不接流量；aca 摘下后没放回的注明原来的权重（`before aca took it out`）
 - `aca lb restore <站点> <实例>` — 把 aca 摘下的服务器放回负载均衡，权重调回原来的值。
   原权重记在摘它的那台机器上，报 `No record of the weight` 时问用户原来的权重（WARN 里 `was` 后面的数），用 `--weight` 给出
+- `aca reboot <实例ID或别名...> [--check]` — 按给出的顺序重启服务器，一台恢复了才重启下一台：恢复指配置里这台服务器上的站点首页不是 5xx、连得上（重启前就这样的不算），重启前在跑的服务又跑起来了，Windows 也装完了更新。
+  配置里这台服务器上的站点配了负载均衡的，aca 先把它摘出、恢复后放回；没配的直接重启。
+  重启命令发出后报错的，后面的服务器不再重启，摘出过负载均衡的这台留在外面（`WARN: ... stays out of ...`）；报 `not back to the state before the restart` 的，前面几行是每个站点、服务重启后和重启前的状态；报 `Windows has not finished installing updates` 的，Windows 的更新没装完，多半还要再重启一次。
+  把输出给用户看，查清楚后用户同意再 `aca lb restore`。`--check` 不重启，只列出每台服务器上 aca 要核对的站点和服务（带现在的状态）和要摘出的服务器组里它的权重
 
 ## 发布流程
 
@@ -142,7 +147,7 @@ description: 用 aca CLI 管理阿里云 ECS（Windows Server）并把站点发�
 6. 如果 aca 报的是 `Polling Cloud Assistant results failed` 或 `Timed out waiting for Cloud Assistant results`，那是看不到结果，不是发布失败，
    服务器上的脚本可能还在跑。先跑 `aca status <站点>` 看有没有这次的记录，不要马上回退。
 7. `--check` 输出里有 `NOTE: app pool … is shared` 时，告诉用户发布会让那几个站点也中断几秒。
-8. 报 `... is held by <用户>@<机器>` 是别人正在发这个站点或服务，或正在发同一个服务器组里的另一个站点，等它结束再试；`Another aca operation is modifying this site or service` 同理。
+8. 报 `... is held by <用户>@<机器>` 是别人正在发这个站点或服务、正在发同一个服务器组里的另一个站点，或正在重启它所在的服务器，等它结束再试；`Another aca operation is modifying this site or service` 同理。
    报 `<名字> was deployed again after this rollback was planned` 是中间有人发了新版本，重新跑 `aca rollback <站点> --check` 看清楚再决定。
 9. 配了负载均衡的站点，输出里有 `WARN: <实例> stays out of <服务器组>` 时，这台服务器留在了负载均衡外，回退、重发都不会放回它：
    告诉用户，等这台服务器上的站点正常了（比如回退输出里的首页状态码和发布前一样），用户同意后跑 `aca lb restore <站点> <实例>`。

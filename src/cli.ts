@@ -16,6 +16,7 @@ import { type LogOptions, readEvents, readLogs, type Tail } from './logs.ts';
 import { HOME_WAIT, overview } from './overview.ts';
 import { renderBare, renderScript, targetLibs } from './ps.ts';
 import { pull, push, type Saved, save } from './pull.ts';
+import { reboot } from './reboot.ts';
 import { planRollback, printPlan, rollback } from './rollback.ts';
 
 const program = new Command('aca').description('Run PowerShell on Windows ECS instances and deploy or roll back IIS sites and Windows services through Alibaba Cloud Cloud Assistant')
@@ -172,13 +173,17 @@ lb.command('restore <site> <instance>').description('Put a server back into the 
     if (weight !== undefined && !isWeight(weight)) throw new Error(`--weight must be an integer from 1 to 100, got "${opts.weight}"`);
     const cfg = loadConfig();
     // 占着和发布同一份租约：正发着的那台服务器停着站，放回去就会把请求转给它
-    const held = await targetLease(cfg, site, `lb restore ${site} ${instance}`);
+    const held = await targetLease(cfg, `lb restore ${site} ${instance}`, { names: [site], servers: [instance] });
     try {
       await siteLb(cfg, site, held).restore(instance, weight);
     } finally {
       await held.release();
     }
   });
+
+program.command('reboot <instances...>').description('Restart servers (instance IDs or aliases from the config) in the order given, each once the one before is back: aca takes the server out of the load balancers of the configured sites on it, if any, restarts it, and puts it back once the configured sites and services on it are back up and Windows has finished installing updates; a server that is not stops the run, and stays out of the load balancers it was taken out of')
+  .option('-c, --check', 'restart nothing; only list the sites and services aca would check on each server, with their state now, and the server\'s weight in the server groups it would be taken out of')
+  .action(async (names: string[], opts: { check?: boolean }) => reboot(loadConfig(), names, opts.check ?? false));
 
 program.command('skill').description('Agent Skill that lets Claude Code, Codex and other AI agents use aca')
   .command('install').description('Install or update the skill in ~/.claude/skills (Claude Code) and ~/.agents/skills (Codex); run again after upgrading aca')
