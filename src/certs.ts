@@ -1,8 +1,7 @@
-import { createCipheriv, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import type { Config } from './config.ts';
 import { Ecs, records, type RunResult } from './ecs.ts';
-import { remove, signForEcs, upload } from './oss.ts';
+import { uploadEncrypted } from './oss.ts';
 import { renderScript } from './ps.ts';
 
 /** days：握手不上时没有证书，也就没有剩余天数 */
@@ -63,21 +62,17 @@ export function readSource(source: string | undefined, passwordFile?: string): C
 
 // 逐台换、一台失败就停：那台服务器会自己换回旧证书，已换好的服务器不动
 export async function* replaceCert(cfg: Config, source: CertSource, { check = false, force = false }: ReplaceOptions): AsyncGenerator<[string, RunResult]> {
-  // 私钥不能写进 RunCommand（执行记录里查得到命令内容），只能经 OSS 传。传之前用一次性密钥加密：
-  // bucket 被别人读到也拿不到私钥，PFX 自己的密码又常常很弱。密钥和 PFX 密码一样随脚本走
-  const key = randomBytes(32);
-  const blob = source.kind === 'pfx' ? encrypt(source.bytes, key) : undefined;
-  const objectName = blob ? `${cfg.oss.prefix ?? ''}certs/${randomBytes(8).toString('hex')}.enc` : '';
-  let versionId: string | undefined;
+  // 私钥不能写进 RunCommand（执行记录里查得到命令内容），只能经 OSS 传；PFX 自带的密码常常很弱，挡不住读得到 bucket 的人。
+  // aca 加密用的密钥和 PFX 密码一样随脚本走
+  const pfx = source.kind === 'pfx' ? await uploadEncrypted(cfg, 'certs', source.bytes) : undefined;
   try {
-    if (blob) versionId = await upload(cfg, blob, objectName);
     const ecs = new Ecs(cfg);
     const instances = certInstances(cfg);
     // 换证书前后各握手一遍所有绑定，绑定多、有的握手卡到超时时 300 秒不够
     const timeout = 1800;
     for (const [i, name] of instances.entries()) {
       const script = renderScript('certreplace', {
-        URL: objectName && await signForEcs(cfg, objectName, 300), KEY: key.toString('base64'),
+        URL: pfx ? await pfx.sign(300) : '', KEY: pfx?.key ?? '',
         PASSWORD: source.kind === 'pfx' ? source.password : '', THUMBPRINT: source.kind === 'thumbprint' ? source.thumbprint : '',
         CHECK_ONLY: String(check), FORCE: String(force), TIMEOUT: String(timeout),
       }, ['tls', 'certcommon']);
@@ -86,14 +81,6 @@ export async function* replaceCert(cfg: Config, source: CertSource, { check = fa
       if (r.status !== 'Success') throw new Error(`${name}: ${check ? 'check' : 'replace'} failed, ${instances.length - i - 1} remaining server(s) not processed`);
     }
   } finally {
-    // 上传报错也删一次：请求超时时对象可能已经存上了。aca 中途被杀才靠 bucket 的生命周期规则清理
-    if (blob) await remove(cfg, objectName, versionId).catch((e: Error) => console.error(`WARN: could not delete the encrypted PFX ${objectName} from OSS: ${e.message}`));
+    await pfx?.remove();
   }
-}
-
-// IV 放在密文前面，服务器从头 16 字节取
-function encrypt(data: Buffer, key: Buffer): Buffer {
-  const iv = randomBytes(16);
-  const cipher = createCipheriv('aes-256-cbc', key, iv);
-  return Buffer.concat([iv, cipher.update(data), cipher.final()]);
 }

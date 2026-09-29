@@ -15,7 +15,7 @@ import { targetLease } from './lease.ts';
 import { type LogOptions, readEvents, readLogs, type Tail } from './logs.ts';
 import { HOME_WAIT, overview } from './overview.ts';
 import { renderBare, renderScript, targetLibs } from './ps.ts';
-import { pull, type Saved, save } from './pull.ts';
+import { pull, push, type Saved, save } from './pull.ts';
 import { planRollback, printPlan, rollback } from './rollback.ts';
 
 const program = new Command('aca').description('Run PowerShell on Windows ECS instances and deploy or roll back IIS sites and Windows services through Alibaba Cloud Cloud Assistant')
@@ -75,6 +75,9 @@ program.command('run <instance> [script]').description('Run PowerShell on a serv
 
 program.command('pull <instance> <file> [local]').description('Copy a file from a server (instance ID or alias from the config) to this machine through OSS, free of the Cloud Assistant output limit; local defaults to the current directory, and an existing local file is never overwritten')
   .action(async (instance: string, file: string, local = '.') => reportSaved(await pull(loadConfig(), instance, file, local)));
+
+program.command('push <instance> <file> <path>').description('Copy a file from this machine to a server (instance ID or alias from the config) through OSS, free of the Cloud Assistant script limit; path is an absolute path on the server, an existing directory takes the file under its own name, and an existing file is never overwritten')
+  .action(async (instance: string, file: string, path: string) => report(await push(loadConfig(), instance, file, path)));
 
 tailOptions(program.command('logs <site>').description('Print the IIS log of a site from each of its servers: the latest lines, or the latest lines in a time range; times in the log are UTC'), 'lines')
   .option('--httperr', 'read the lines of the site in the HTTP.sys error log instead: requests that never reached IIS, answered with an error or dropped by HTTP.sys itself, such as the 503s after the app pool stops; needs --since')

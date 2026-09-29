@@ -100,7 +100,7 @@ IIS 里挂在站点下的应用程序（IIS 管理器里"添加应用程序"建�
 | 产品 | 权限 |
 | --- | --- |
 | ECS | `ecs:DescribeInstances`、`ecs:DescribeCloudAssistantStatus`（没有它 `aca instances` 看不到云助手客户端的状态）、`ecs:RunCommand`、`ecs:DescribeInvocationResults` |
-| OSS | `oss:PutObject`、`oss:GetObject`、`oss:ListObjects`、`oss:GetBucketPolicyStatus`、`oss:DeleteObject`；bucket 开了版本控制时，`run -o`、`pull`、`logs`、`events`、`diff` 和 `certs replace` 删 OSS 上中转的文件要 `oss:DeleteObjectVersion` |
+| OSS | `oss:PutObject`、`oss:GetObject`、`oss:ListObjects`、`oss:GetBucketPolicyStatus`、`oss:DeleteObject`；bucket 开了版本控制时，`run -o`、`pull`、`push`、`logs`、`events`、`diff` 和 `certs replace` 删 OSS 上中转的文件要 `oss:DeleteObjectVersion` |
 | CLB | 站点配了 `clb` 时要：`slb:DescribeLoadBalancerListeners`、`slb:DescribeHealthStatus`；配的是实例 ID 时另要 `slb:DescribeLoadBalancerAttribute`、`slb:SetBackendServers`，是虚拟服务器组 ID 时另要 `slb:DescribeVServerGroupAttribute`、`slb:SetVServerGroupAttribute`、`slb:DescribeRules` |
 | ALB | 站点配了 `alb` 时要：`alb:ListServerGroupServers`、`alb:UpdateServerGroupServersAttribute`、`alb:ListServerGroups`、`alb:ListListeners`、`alb:GetListenerHealthStatus` |
 | NLB | 站点配了 `nlb` 时要：`nlb:ListServerGroupServers`、`nlb:UpdateServerGroupServersAttribute`、`nlb:ListServerGroups`、`nlb:ListLoadBalancers`、`nlb:ListListeners`、`nlb:GetListenerHealthStatus` |
@@ -142,6 +142,7 @@ aca run web1 "Get-Website | select name,state"  # 以 SYSTEM 执行任意 PowerS
 aca run web1 --file ./check.ps1                 # 执行文件里的脚本，带 $、引号或换行时用它
 aca run web1 --file ./list.ps1 -o list.txt      # 输出存进本机文件，不受云助手的输出上限
 aca pull web1 "C:\inetpub\logs\LogFiles\W3SVC1\u_ex260919.log"  # 把服务器上的文件拉到本机当前目录
+aca push web1 ./rewrite_amd64.msi "C:\Windows\Temp"  # 把本机的文件送到服务器上的目录里
 aca logs "Default Web Site"                     # 每台服务器上这个站点最新的 20 行 IIS 日志
 aca logs "Default Web Site" --since 30m -n 500  # 最近 30 分钟里最新的 500 行
 aca logs "Default Web Site" --httperr --since 2h  # 最近 2 小时里这个站点没进到 IIS 的请求
@@ -210,6 +211,13 @@ aca 把服务器上的一个文件拉到本机，不受云助手输出上限的�
 
 - **本地路径默认是当前目录下的同名文件**，给的是已有目录就放进这个目录；本机已有这个文件时 aca 报错，不覆盖。
 - **文件经 OSS 中转**：服务器用 aca 这次生成的一次性密钥加密后上传，aca 下载解密后就删掉 OSS 上的这份；密钥留在云助手的执行记录里。
+
+### `aca push`
+
+aca 把本机的一个文件送到服务器上，不受云助手脚本上限的限制，比如服务器上不了外网时要装的安装包。
+
+- **服务器上的路径写绝对路径**，给的是已有目录就放进这个目录、用本机的文件名；服务器上已有这个文件时 aca 报错，不覆盖：站点和服务的文件要用 `aca deploy` 改，才有备份、能回退。
+- **文件经 OSS 中转**：aca 用这次生成的一次性密钥加密后上传，服务器下载解密、按本机算出的 SHA-256 核对，之后 aca 删掉 OSS 上的这份；密钥留在云助手的执行记录里。
 
 ### `aca logs`
 

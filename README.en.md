@@ -100,7 +100,7 @@ Credentials are resolved by the Alibaba Cloud SDK's [default credential chain](h
 | Product | Permissions |
 | --- | --- |
 | ECS | `ecs:DescribeInstances`, `ecs:DescribeCloudAssistantStatus` (without it `aca instances` can't show the state of the Cloud Assistant client), `ecs:RunCommand`, `ecs:DescribeInvocationResults` |
-| OSS | `oss:PutObject`, `oss:GetObject`, `oss:ListObjects`, `oss:GetBucketPolicyStatus`, `oss:DeleteObject`; on a versioned bucket, `run -o`, `pull`, `logs`, `events`, `diff` and `certs replace` need `oss:DeleteObjectVersion` to delete the files they pass through OSS |
+| OSS | `oss:PutObject`, `oss:GetObject`, `oss:ListObjects`, `oss:GetBucketPolicyStatus`, `oss:DeleteObject`; on a versioned bucket, `run -o`, `pull`, `push`, `logs`, `events`, `diff` and `certs replace` need `oss:DeleteObjectVersion` to delete the files they pass through OSS |
 | CLB | For sites with `clb`: `slb:DescribeLoadBalancerListeners`, `slb:DescribeHealthStatus`; plus `slb:DescribeLoadBalancerAttribute`, `slb:SetBackendServers` for an instance ID, or `slb:DescribeVServerGroupAttribute`, `slb:SetVServerGroupAttribute`, `slb:DescribeRules` for a vServer group ID |
 | ALB | For sites with `alb`: `alb:ListServerGroupServers`, `alb:UpdateServerGroupServersAttribute`, `alb:ListServerGroups`, `alb:ListListeners`, `alb:GetListenerHealthStatus` |
 | NLB | For sites with `nlb`: `nlb:ListServerGroupServers`, `nlb:UpdateServerGroupServersAttribute`, `nlb:ListServerGroups`, `nlb:ListLoadBalancers`, `nlb:ListListeners`, `nlb:GetListenerHealthStatus` |
@@ -142,6 +142,7 @@ aca run web1 "Get-Website | select name,state"  # run any PowerShell as SYSTEM
 aca run web1 --file ./check.ps1                 # run the script in a file, for scripts with $, quotes or line breaks
 aca run web1 --file ./list.ps1 -o list.txt      # save the output to a local file, free of the Cloud Assistant output limit
 aca pull web1 "C:\inetpub\logs\LogFiles\W3SVC1\u_ex260919.log"  # copy a file from a server to the current directory
+aca push web1 ./rewrite_amd64.msi "C:\Windows\Temp"  # copy a local file into a directory on a server
 aca logs "Default Web Site"                     # the latest 20 lines of the site's IIS log on each server
 aca logs "Default Web Site" --since 30m -n 500  # the latest 500 lines of the last 30 minutes
 aca logs "Default Web Site" --httperr --since 2h  # requests to the site that never reached IIS in the last 2 hours
@@ -210,6 +211,13 @@ aca copies a file from a server to this machine, free of the Cloud Assistant out
 
 - **The local path defaults to a file of the same name in the current directory**; given an existing directory, the file goes into it. If the local file already exists, aca refuses to overwrite it.
 - **The file goes through OSS**: the server encrypts it with a one-time key aca generates for this pull before uploading; aca downloads and decrypts it, then deletes it from OSS. The key stays in the Cloud Assistant invocation history.
+
+### `aca push`
+
+aca copies a file from this machine to a server, free of the Cloud Assistant script limit: for example an installer for a server that can't reach the internet.
+
+- **Give an absolute path on the server**; given an existing directory, the file goes into it under its local name. If the file already exists on the server, aca refuses to overwrite it: change the files of sites and services with `aca deploy`, which backs them up and can roll back.
+- **The file goes through OSS**: aca encrypts it with a one-time key generated for this push before uploading; the server downloads and decrypts it and checks it against the SHA-256 aca computed locally, then aca deletes it from OSS. The key stays in the Cloud Assistant invocation history.
 
 ### `aca logs`
 

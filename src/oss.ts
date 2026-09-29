@@ -1,5 +1,9 @@
-import { createDecipheriv, randomBytes } from 'node:crypto';
-import type { Readable } from 'node:stream';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { createReadStream, createWriteStream, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import OSS from 'ali-oss';
 import type { Config } from './config.ts';
 import type { RunResult } from './ecs.ts';
@@ -118,6 +122,37 @@ export async function viaOss<T>(
     // 脚本失败或轮询出错时也删一次：服务器那边可能已经传上去了
     await remove(cfg, objectName, versionId).catch((e: Error) => console.error(`WARN: could not delete ${objectName} from OSS: ${e.message}`));
   }
+}
+
+/** sha256 是明文的，服务器解密后按它核对；sign 签的是服务器下载用的内网 URL */
+export type Encrypted = { key: string; sha256: string; sign(expires: number): Promise<string>; remove(): Promise<void> };
+
+/**
+ * 本机的文件或内容经 OSS 送到服务器：用一次性密钥加密后上传，bucket 被别人读到也看不到内容，IV 放在密文前 16 字节。
+ * 先加密进本机的临时文件：大文件不进内存，上传出错 SDK 能从头重试。上传报错也删一次：请求超时时对象可能已经存上了；
+ * aca 中途被杀才靠 bucket 的生命周期规则清理
+ */
+export async function uploadEncrypted(cfg: Config, kind: string, source: string | Buffer): Promise<Encrypted> {
+  const key = randomBytes(32);
+  const iv = randomBytes(16);
+  const hash = createHash('sha256');
+  const objectName = `${cfg.oss.prefix ?? ''}${kind}/${randomBytes(8).toString('hex')}.enc`;
+  const tmp = join(tmpdir(), `aca-${randomBytes(8).toString('hex')}.enc`);
+  const removeObject = (versionId: string | undefined) => remove(cfg, objectName, versionId).catch((e: Error) => console.error(`WARN: could not delete ${objectName} from OSS: ${e.message}`));
+  let versionId: string | undefined;
+  try {
+    const out = createWriteStream(tmp);
+    out.write(iv);
+    const hashing = new Transform({ transform(chunk: Buffer, _, done) { hash.update(chunk); done(null, chunk); } });
+    await pipeline(typeof source === 'string' ? createReadStream(source) : Readable.from([source]), hashing, createCipheriv('aes-256-cbc', key, iv), out);
+    versionId = await upload(cfg, tmp, objectName);
+  } catch (e) {
+    await removeObject(undefined);
+    throw e;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+  return { key: key.toString('base64'), sha256: hash.digest('hex'), sign: (expires) => signForEcs(cfg, objectName, expires), remove: () => removeObject(versionId) };
 }
 
 function time(value: string, what: string): number {

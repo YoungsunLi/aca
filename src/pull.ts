@@ -1,10 +1,10 @@
 import { rmSync, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { join, win32 } from 'node:path';
+import { basename, join, win32 } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { Config } from './config.ts';
 import { Ecs, type RunResult } from './ecs.ts';
-import { type OssVars, viaOss } from './oss.ts';
+import { type OssVars, uploadEncrypted, viaOss } from './oss.ts';
 import { renderScript } from './ps.ts';
 
 export type Saved = { result: RunResult; saved?: string };
@@ -12,6 +12,18 @@ export type Saved = { result: RunResult; saved?: string };
 export async function pull(cfg: Config, instance: string, remote: string, local: string): Promise<Saved> {
   const dest = statSync(local, { throwIfNoEntry: false })?.isDirectory() ? join(local, win32.basename(remote)) : local;
   return save(cfg, instance, dest, 'pull', 1800, (vars) => renderScript('pull', { PATH: remote, ...vars }, ['upload']));
+}
+
+export async function push(cfg: Config, instance: string, local: string, remote: string): Promise<RunResult> {
+  if (!statSync(local).isFile()) throw new Error(`${local} is not a file`);
+  // 相对路径在服务器上落到云助手客户端的工作目录里
+  if (!win32.isAbsolute(remote)) throw new Error(`"${remote}" is not an absolute path on the server, like C:\\Windows\\Temp`);
+  const file = await uploadEncrypted(cfg, 'push', local);
+  try {
+    return await new Ecs(cfg).runPowerShell(instance, renderScript('push', { PATH: remote, NAME: basename(local), URL: await file.sign(1800), KEY: file.key, SHA256: file.sha256 }), 1800);
+  } finally {
+    await file.remove();
+  }
 }
 
 /** 脚本失败但已经把内容传上来的也存下：aca run -o 要留着失败前的输出 */
