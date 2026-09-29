@@ -5,9 +5,9 @@ import { copyFile, readdir, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ZipArchive } from 'archiver';
-import { clbOf, outOfClb } from './clb.ts';
 import { type Config, getSite, getTarget, targetVars } from './config.ts';
 import { Ecs, inParallel, type RunResult } from './ecs.ts';
+import { lbOf, outOfLb } from './lb.ts';
 import { targetLease } from './lease.ts';
 import { exists, policyIsPublic, readableWithoutCredentials, signForEcs, upload } from './oss.ts';
 import { renderScript, targetLibs } from './ps.ts';
@@ -38,8 +38,8 @@ export async function* deploy(cfg: Config, name: string, path: string | undefine
   try {
     const deployId = new Date().toISOString().replace(/[-:]|\.\d+/g, '');
     const ecs = new Ecs(cfg, held);
-    const clb = target.kind === 'site' ? clbOf(cfg, name, held) : undefined;
-    await clb?.check(instances);
+    const lb = target.kind === 'site' ? lbOf(cfg, name, held) : undefined;
+    await lb?.check(instances);
     let pkg: Package;
     if (fromStage) {
       if (!stage) throw new Error(`${name} has no stage site in the config`);
@@ -82,7 +82,7 @@ export async function* deploy(cfg: Config, name: string, path: string | undefine
     const script = renderScript('deploy', { ...vars, PACKAGE: pkg.id, MESSAGE: message, KEEP: String(keep) }, [...targetLibs(cfg, name), 'inspect', 'release', 'tls']);
     for (const [i, instance] of instances.entries()) {
       held?.check();
-      const r = yield* outOfClb(clb, held, instance, () => ecs.runPowerShell(instance, script, timeout));
+      const r = yield* outOfLb(lb, instance, () => ecs.runPowerShell(instance, script, timeout));
       if (r.status !== 'Success') throw new Error(`${instance}: deploy failed, ${instances.length - i - 1} remaining server(s) not processed`);
     }
   } finally {

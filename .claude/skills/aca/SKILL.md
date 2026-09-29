@@ -11,9 +11,9 @@ description: 用 aca CLI 管理阿里云 ECS（Windows Server）并把站点发�
 
 云助手以 SYSTEM 身份执行，用 `aca run` 就等于拿到生产机的管理员 shell，其它命令也都跑在这个权限上。
 
-- 不改站点和服务的直接做：`instances`、`discover`、`sites`、`services`、`status`、`logs`、`events`、`diff`、`certs`、`certs cloud`、`clb`、`pull`、各命令的 `--check`，以及 `aca run` 里只查询不改动的脚本。
+- 不改站点和服务的直接做：`instances`、`discover`、`sites`、`services`、`status`、`logs`、`events`、`diff`、`certs`、`certs cloud`、`lb`、`pull`、各命令的 `--check`，以及 `aca run` 里只查询不改动的脚本。
 - 会改服务器的只在用户本轮明确要求时做：`deploy`、`rollback` 按下面的发布流程确认；
-  `clb restore` 会让负载均衡重新把请求转给这台服务器，先确认它上面的站点正常，用户同意后再放回；
+  `lb restore` 会让负载均衡重新把请求转给这台服务器，先确认它上面的站点正常，用户同意后再放回；
   `certs replace` 先 `--check`，把每台服务器要换的条目和条目上的站点给用户看，确认后再换；
   `aca run` 里写文件、改 IIS 或服务、装东西、重启之类的命令，脚本先备份要改的东西，执行前把目标服务器、完整脚本和退回用的脚本给用户看，用户确认后再执行；
   改的是站点或服务时，改完用 `aca status <站点或服务>` 核对。
@@ -96,8 +96,8 @@ description: 用 aca CLI 管理阿里云 ECS（Windows Server）并把站点发�
   每台服务器只留最近 `keep` 份备份（默认 5），更早的版本只能重新发旧构建。
   回退前在跑的服务没起来时 aca 报 `Files restored, but service Stopped`：退到的这一版也起不来，这台服务器上的服务停着。
   告诉用户并停下来，别直接再跑一次 `aca rollback`：这台用掉的备份已经删了，再跑只会跳过它、把别的服务器也退到同一版
-- `aca clb <站点>` — 配了 `clb` 的站点每台服务器在 CLB 里的权重，0 就是不接流量；aca 摘下后没放回的注明原来的权重（`before aca took it out`）
-- `aca clb restore <站点> <实例>` — 把 aca 摘下的服务器放回负载均衡，权重调回原来的值。
+- `aca lb <站点>` — 配了负载均衡（`clb`、`alb`、`nlb`）的站点每台服务器在服务器组里的权重，0 就是不接流量；aca 摘下后没放回的注明原来的权重（`before aca took it out`）
+- `aca lb restore <站点> <实例>` — 把 aca 摘下的服务器放回负载均衡，权重调回原来的值。
   原权重记在摘它的那台机器上，报 `No record of the weight` 时问用户原来的权重（WARN 里 `was` 后面的数），用 `--weight` 给出
 
 ## 发布流程
@@ -127,7 +127,7 @@ description: 用 aca CLI 管理阿里云 ECS（Windows Server）并把站点发�
    报错里有 `without credentials` 时停下来告诉用户，不要自己改 bucket 的权限或防盗链：里面可能有别的文件要公开。
 4. 输出先是每台服务器的预检查，再是逐台的发布，每段以 `== <实例别名>` 开头；发布那段最后一行 `OK: <站点或服务> -> <目录>  home <状态码> (before: <状态码>)  (backup: <path>)` 即这台服务器发布成功，
    服务的那段是 `service <状态> (before: <状态>)`。
-   配了 `clb` 的站点，每台服务器前后还各有一行 `CLB <id>: <实例> weight <原值> -> 0`、`CLB <id>: <实例> weight 0 -> <原值>`，是 aca 把它摘出、放回负载均衡。
+   配了负载均衡的站点，每台服务器前后还各有一行 `<服务器组>: <实例> weight <原值> -> 0`、`<服务器组>: <实例> weight 0 -> <原值>`，是 aca 把它摘出、放回负载均衡。
 5. 任何一台预检查不过，aca 哪台都不发，报 `Pre-check failed on <实例>; no server was deployed`，按那台的输出处理后重发。
    某台服务器发布失败时，aca 不再发后面的服务器，并以非 0 退出，已发布的服务器不会自动回退；失败的那台服务器上，脚本会重新启动站点或服务。
    被云助手强杀（输出 `[Timeout]`）时例外：站点或服务可能停着，也没有发布记录，文件可能只覆盖了一半。先跑 `aca rollback <站点> --check` 给用户看，
@@ -139,10 +139,10 @@ description: 用 aca CLI 管理阿里云 ECS（Windows Server）并把站点发�
 6. 如果 aca 报的是 `Polling Cloud Assistant results failed` 或 `Timed out waiting for Cloud Assistant results`，那是看不到结果，不是发布失败，
    服务器上的脚本可能还在跑。先跑 `aca status <站点>` 看有没有这次的记录，不要马上回退。
 7. `--check` 输出里有 `NOTE: app pool … is shared` 时，告诉用户发布会让那几个站点也中断几秒。
-8. 报 `... is held by <用户>@<机器>` 是别人正在发这个站点或服务，或正在发同一个 CLB 上的另一个站点，等它结束再试；`Another aca operation is modifying this site or service` 同理。
+8. 报 `... is held by <用户>@<机器>` 是别人正在发这个站点或服务，或正在发同一个服务器组里的另一个站点，等它结束再试；`Another aca operation is modifying this site or service` 同理。
    报 `<名字> was deployed again after this rollback was planned` 是中间有人发了新版本，重新跑 `aca rollback <站点> --check` 看清楚再决定。
-9. 配了 `clb` 的站点，输出里有 `WARN: <实例> stays out of CLB` 时，这台服务器留在了负载均衡外，回退、重发都不会放回它：
-   告诉用户，等这台服务器上的站点正常了（比如回退输出里的首页状态码和发布前一样），用户同意后跑 `aca clb restore <站点> <实例>`。
-   aca 被中途终止时没有这行 WARN，也可能有服务器留在外面，用 `aca clb <站点>` 看。
-   报 `every other server in the default server group has weight 0` 或 `no other server in the default server group took traffic` 是别的服务器都没在接流量，摘这台会让站点整个停掉，停下来告诉用户。
-   回退时报前一种，是留在外面的服务器已经先回退了：确认它上面的站点正常、用户同意后跑 `aca clb restore`，再跑一次 `aca rollback`。
+9. 配了负载均衡的站点，输出里有 `WARN: <实例> stays out of <服务器组>` 时，这台服务器留在了负载均衡外，回退、重发都不会放回它：
+   告诉用户，等这台服务器上的站点正常了（比如回退输出里的首页状态码和发布前一样），用户同意后跑 `aca lb restore <站点> <实例>`。
+   aca 被中途终止时没有这行 WARN，也可能有服务器留在外面，用 `aca lb <站点>` 看。
+   报 `every other server has weight 0` 或 `no other server took traffic` 是别的服务器都没在接流量，摘这台会让站点整个停掉，停下来告诉用户。
+   回退时报前一种，是留在外面的服务器已经先回退了：确认它上面的站点正常、用户同意后跑 `aca lb restore`，再跑一次 `aca rollback`。

@@ -21,9 +21,19 @@ type Deployable = {
 export type Site = Deployable & {
   /** 预发布站：发本站时包必须是那边最近一次发布的同一份 */
   stage?: string;
-  /** 站点前面的传统型负载均衡实例 ID：发布、回退每台服务器前把它在默认服务器组里的权重调成 0 */
+  /**
+   * 以下三个最多配一个，发布、回退每台服务器前把它在服务器组里的权重调成 0。
+   * 传统型负载均衡：实例 ID 摘默认服务器组，虚拟服务器组 ID 摘那个组
+   */
   clb?: string;
+  /** 应用型负载均衡的服务器组 ID */
+  alb?: string;
+  /** 网络型负载均衡的服务器组 ID：和 ALB 的一样是 sgp- 开头，分不出来，所以各占一个字段 */
+  nlb?: string;
 };
+const LB_FIELDS = ['clb', 'alb', 'nlb'] as const;
+/** scope 是租约和本机权重记录用的 <产品>/<ID> */
+export type LbRef = { product: typeof LB_FIELDS[number]; id: string; scope: string };
 export type Service = Deployable & {
   /** 服务器上的安装目录：服务不像 IIS 站点那样能从服务器上查到目录，只能配 */
   dir: string;
@@ -58,7 +68,12 @@ export function loadConfig(): Config {
     if (name.split('/').some((part) => !part)) throw new Error(`${file}: site "${name}" has an empty part; an IIS application is written as <site>/<path>, like Default Web Site/api`);
     checkDeployable(file, `site "${name}"`, site, instances);
     if (site.stage !== undefined && (typeof site.stage !== 'string' || site.stage === name || !Object.hasOwn(sites, site.stage))) throw new Error(`${file}: stage "${site.stage}" of site "${name}" is not another site in sites`);
-    if (site.clb !== undefined && !(typeof site.clb === 'string' && site.clb.startsWith('lb-'))) throw new Error(`${file}: clb of site "${name}" must be a CLB instance ID (lb-...)`);
+    const lbs = LB_FIELDS.filter((k) => site[k] !== undefined);
+    if (lbs.length > 1) throw new Error(`${file}: site "${name}" has ${lbs.join(' and ')}; give it only one load balancer`);
+    if (site.clb !== undefined && !(typeof site.clb === 'string' && /^(lb|rsp)-/.test(site.clb))) throw new Error(`${file}: clb of site "${name}" must be a CLB instance ID (lb-...) or vServer group ID (rsp-...)`);
+    for (const k of ['alb', 'nlb'] as const) {
+      if (site[k] !== undefined && !(typeof site[k] === 'string' && site[k].startsWith('sgp-'))) throw new Error(`${file}: ${k} of site "${name}" must be an ${k.toUpperCase()} server group ID (sgp-...)`);
+    }
   }
   for (const [name, service] of Object.entries<Service>(services)) {
     // deploy 只给一个名字，站点和服务重名就分不出发哪个
@@ -126,6 +141,11 @@ export function getSite(cfg: Config, name: string): Site {
   const site = cfg.sites[name];
   if (!site) throw new Error(`No site "${name}" in the config; configured sites: ${Object.keys(cfg.sites).join(', ') || '(none)'}`);
   return site;
+}
+
+export function lbRef(site: Site): LbRef | undefined {
+  const product = LB_FIELDS.find((k) => site[k] !== undefined);
+  return product && { product, id: site[product]!, scope: `${product}/${site[product]}` };
 }
 
 export function getTarget(cfg: Config, name: string): Target {

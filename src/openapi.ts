@@ -1,0 +1,27 @@
+import $OpenApi from '@alicloud/openapi-client';
+import type { Config } from './config.ts';
+import type { Lease } from './lease.ts';
+
+// SetBackendServers 实测要两三秒才返回，SDK 默认 3 秒没收到数据就报超时（报的是 ConnectTimeout），这时权重多半已经改了
+export const TIMEOUTS = { connectTimeout: 30_000, readTimeout: 30_000 };
+
+export async function collect<T>(page: (nextToken: string | undefined) => Promise<{ items?: T[]; nextToken?: string }>): Promise<T[]> {
+  const all: T[] = [];
+  let nextToken: string | undefined;
+  do {
+    const r = await page(nextToken);
+    all.push(...r.items ?? []);
+    nextToken = r.nextToken || undefined;
+  } while (nextToken);
+  return all;
+}
+
+/**
+ * 改动前查一遍租约：takeOut 等别的服务器接流量最多要等 5 分钟，足够把租约等没。
+ * 凭证先取到手、再交给这一次的客户端，SDK 就不会在查完租约之后又去刷一次：刷新要走网络，连接、读取超时管不到它，会把租约剩下的余量耗掉
+ */
+export async function leasedConfig({ credential, region }: Config, held: Lease | undefined): Promise<$OpenApi.Config> {
+  const { accessKeyId, accessKeySecret, securityToken } = await credential.getCredential();
+  held?.check();
+  return new $OpenApi.Config({ accessKeyId, accessKeySecret, securityToken, regionId: region, ...TIMEOUTS });
+}

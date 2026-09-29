@@ -54,7 +54,7 @@ function Stop-AcaTarget($web, $name) {
     try { $svc.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(120)) } catch { throw "Service $name did not stop within 120 seconds" }
     return
   }
-  # clb.ts 靠这一行判断失败时停没停过站：停过的服务器留在负载均衡外
+  # lb.ts 靠这一行判断失败时停没停过站：停过的服务器留在负载均衡外
   "Stopping site $name"
   # 应用单独停不了，只停它的应用池，站点照常服务别的应用
   if (-not $web.AppPath -and $web.State -ne 'Stopped') { Stop-Website -Name $name }

@@ -15,7 +15,7 @@
 - **服务器上不用另装东西、不用开端口**：aca 经[阿里云云助手](https://help.aliyun.com/zh/ecs/user-guide/overview-10)操作服务器，只需 AccessKey。
 - **发布前有预检查**：拦下拿错的旧构建、发布后才会报错的程序集引用、服务器上没装的 .NET Framework 版本。
 - **aca 不整份覆盖 .NET Framework 的 `web.config`**：只合进绑定重定向这类由构建决定的部分，连接串不动。
-- **aca 自动发完多台服务器**：逐台停下站点或服务、备份、覆盖、启动、检查，失败就停；配了 CLB 还先摘出负载均衡，发完放回。
+- **aca 自动发完多台服务器**：逐台停下站点或服务、备份、覆盖、启动、检查，失败就停；配了负载均衡（CLB、ALB、NLB）还先摘出，发完放回。
 - **发坏了退得回去**：aca 每次发布都备份被覆盖的文件，用 `aca rollback` 一次能退回多次发布。
 - **看得到每台服务器上的实际情况**：用 `aca diff` 比对文件内容，用 `aca certs` 查实际发出的证书。
 - **用 `aca certs replace` 批量换证书**：aca 换完在服务器本机握手，不对就换回旧证书。
@@ -77,10 +77,10 @@ aca skill install  # 给 Claude Code、Codex 装上 skill，升级 aca 后再跑
 | `overwriteConfig` | 设为 `true` 时，环境配置（见 `aca deploy` 一节）和普通文件一样随包整份覆盖，不用列进 `exclude`：适合环境值都不在这份文件里的项目，比如都放在 `configSource` 指向、列进了 `exclude` 的文件里 |
 | `stage` | 指向预发布站：发本站时，包必须是预发布站最近一次成功发布的同一份，预发布回退过也不算，`--skip-stage` 跳过这项要求。用 `--from-stage` 发的就是那一份；给本机路径时比对要上传的 zip，重新构建就不算同一份，两边还要用同一种输入：都给目录，或都给同一个 zip 文件 |
 | `keep` | 每台服务器上为这个站点保留的备份份数，默认 5，`rollback` 最多撤得掉最近这么多次发布 |
-| `clb` | 站点前面的传统型负载均衡（CLB）实例 ID，站点的请求要走它的默认服务器组：`deploy`、`rollback` 处理每台服务器前，aca 先把它摘出负载均衡，见 `aca deploy` 一节 |
+| `clb`<br>`alb`<br>`nlb` | 站点的请求所走的负载均衡服务器组，三个最多配一个：`deploy`、`rollback` 处理每台服务器前，aca 先把它摘出这个组，见 `aca deploy` 一节。`clb` 写传统型负载均衡的实例 ID（`lb-`，摘它的默认服务器组）或虚拟服务器组 ID（`rsp-`）；`alb`、`nlb` 写应用型、网络型负载均衡的服务器组 ID（`sgp-`） |
 | `project`<br>`note` | 只在 `aca sites`、`aca services` 里显示，方便认出是哪个站点或服务 |
 
-`services` 的 key 是 Windows 服务名（`sc query` 列出的那个，不是显示名），字段和站点相同，但没有 `stage` 和 `clb`，另外必填 `dir`：服务器上的安装目录；aca 核对服务跑的程序（可执行文件，用 `dotnet.exe` 启动的是它后面的 `.dll`）确实在这个目录里，对不上就不发。
+`services` 的 key 是 Windows 服务名（`sc query` 列出的那个，不是显示名），字段和站点相同，但没有 `stage` 和负载均衡的三个字段，另外必填 `dir`：服务器上的安装目录；aca 核对服务跑的程序（可执行文件，用 `dotnet.exe` 启动的是它后面的 `.dll`）确实在这个目录里，对不上就不发。
 
 ### 站点下的应用程序
 
@@ -101,7 +101,9 @@ IIS 里挂在站点下的应用程序（IIS 管理器里"添加应用程序"建�
 | --- | --- |
 | ECS | `ecs:DescribeInstances`、`ecs:DescribeCloudAssistantStatus`（没有它 `aca instances` 看不到云助手客户端的状态）、`ecs:RunCommand`、`ecs:DescribeInvocationResults` |
 | OSS | `oss:PutObject`、`oss:GetObject`、`oss:ListObjects`、`oss:GetBucketPolicyStatus`、`oss:DeleteObject`；bucket 开了版本控制时，`run -o`、`pull`、`logs`、`events`、`diff` 和 `certs replace` 删 OSS 上中转的文件要 `oss:DeleteObjectVersion` |
-| CLB | 站点配了 `clb` 时要：`slb:DescribeLoadBalancerAttribute`、`slb:DescribeLoadBalancerListeners`、`slb:DescribeHealthStatus`、`slb:SetBackendServers` |
+| CLB | 站点配了 `clb` 时要：`slb:DescribeLoadBalancerListeners`、`slb:DescribeHealthStatus`；配的是实例 ID 时另要 `slb:DescribeLoadBalancerAttribute`、`slb:SetBackendServers`，是虚拟服务器组 ID 时另要 `slb:DescribeVServerGroupAttribute`、`slb:SetVServerGroupAttribute`、`slb:DescribeRules` |
+| ALB | 站点配了 `alb` 时要：`alb:ListServerGroupServers`、`alb:UpdateServerGroupServersAttribute`、`alb:ListServerGroups`、`alb:ListListeners`、`alb:GetListenerHealthStatus` |
+| NLB | 站点配了 `nlb` 时要：`nlb:ListServerGroupServers`、`nlb:UpdateServerGroupServersAttribute`、`nlb:ListServerGroups`、`nlb:ListLoadBalancers`、`nlb:ListListeners`、`nlb:GetListenerHealthStatus` |
 | 数字证书管理服务 | 取云端证书时要：`yundun-cert:ListUserCertificateOrder`、`yundun-cert:GetUserCertificateDetail`；这个服务只支持操作级授权，资源只能写 `*` |
 
 > [!WARNING]
@@ -163,8 +165,8 @@ aca status                                      # 每个站点和服务在每台
 aca rollback "Default Web Site" --check         # 每台服务器上还留着哪几次发布的备份、占多少空间、会撤掉哪几次
 aca rollback "Default Web Site"                 # 回退最近一次发布
 aca rollback "Default Web Site" 20260918T020100Z  # 连同之后的发布一起回退，退到这次发布之前
-aca clb "Default Web Site"                      # 每台服务器在 CLB 里的权重
-aca clb restore "Default Web Site" web1         # 把摘下的 web1 放回负载均衡
+aca lb "Default Web Site"                       # 每台服务器在负载均衡服务器组里的权重
+aca lb restore "Default Web Site" web1          # 把摘下的 web1 放回负载均衡
 ```
 
 **证书**
@@ -280,12 +282,15 @@ aca 先在每台服务器上同时下载解压、预检查，每台都通过后�
   - **先走 http 绑定**，跳到本站的 https 绑定时改请求那个绑定，不校验证书；没有 http 绑定就直接走 https 绑定。
   - **跳到别的站点**（比如专门做跳转的另一个站点）时看的只是跳转的状态码，应用起没起来看不出。
 - **有多台服务器时，aca 发完一台再发下一台**，一台失败就停止，已发布的服务器不会自动回退。
-- **站点配了 `clb` 时，aca 发每台服务器之前先把它摘出负载均衡**：CLB 默认服务器组里的权重调成 0，停站期间 CLB 不再把请求转给它（包括这个默认服务器组的其他站点）；这台服务器发布成功后调回原值，再发下一台。
-  - **默认服务器组里还有别的服务器在接流量**（权重不为 0，开了的健康检查都正常）aca 才摘：别的服务器权重都是 0 时直接报错停下，有权重但健康检查还没恢复时最多等 5 分钟。
+- **站点配了负载均衡（`clb`、`alb`、`nlb`）时，aca 发每台服务器之前先把它摘出负载均衡**：把它在配置的服务器组里的权重调成 0，停站期间负载均衡不再把请求转给它（包括走这个服务器组的其他站点）；这台服务器发布成功后调回原值，再发下一台。
+  - **组里还有别的服务器在接流量**（权重不为 0，转发到这个组、开了健康检查的监听和转发规则上都正常）aca 才摘：别的服务器权重都是 0 时直接报错停下，有权重但健康检查还没恢复时最多等 5 分钟。
+  - **健康状态接口比负载均衡实际的判断慢，可能慢一两分钟**：别的服务器刚出故障时 aca 看不出来，照样会摘；刚恢复的，aca 要多等一会儿才认。
   - **权重本来就是 0 的服务器，aca 不摘也不放回**，照常发布。
-  - **停过站又失败的服务器留在负载均衡外**：CLB 的健康检查查的不一定是这个站点，放回去用户可能撞上没起来或发坏了的站点。停站之前就失败的服务器（比如磁盘又不够了），aca 直接放回。
-  - **权重只管新连接**：七层（HTTP/HTTPS）监听每个请求都新建到服务器的连接，不受影响；四层（TCP/UDP）监听上已经建立的连接会一直连到这台服务器，停站时断开。
-  - **配了同一个 `clb` 的站点不能同时发布或回退**：aca 把 CLB 连同站点一起占进租约（见下）。
+  - **停过站又失败的服务器留在负载均衡外**：负载均衡的健康检查查的不一定是这个站点，放回去用户可能撞上没起来或发坏了的站点。停站之前就失败的服务器（比如磁盘又不够了），aca 直接放回。
+  - **权重只管新连接**：ALB 和 CLB 的七层（HTTP/HTTPS）监听按请求转发，不受影响；四层监听（CLB 的 TCP/UDP、NLB）上已经建立的连接会一直连到这台服务器，停站时断开，开了连接优雅中断也一样。
+  - **同一台服务器按几个端口进了同一个服务器组时，aca 报错，哪台都不发**：摘掉一条，另几条照样接流量。
+  - **ALB 服务器组或 NLB 实例关了跨可用区、服务器组开了 IP 版本亲和时，aca 报错，哪台都不发**：这时一台服务器只接自己所在可用区、自己那种 IP 版本的流量，aca 看不出摘下它之后这部分流量还有没有服务器接。
+  - **配了同一个服务器组的站点不能同时发布或回退**：aca 把服务器组连同站点一起占进租约（见下）。
 
 #### 租约和锁
 
@@ -317,7 +322,7 @@ aca 先在每台服务器上同时下载解压、预检查，每台都通过后�
 > [!WARNING]
 > 发上了这次的服务器不先回退就重发，会把这次的版本当作备份，之后回退一次只能退到这次，退不回发布前的版本。
 
-**输出里有 `WARN: <实例> stays out of CLB` 时**，这台服务器留在了负载均衡外，回退和重发都不会放回它：确认它上面的站点正常后，用 `aca clb restore <站点> <实例>` 放回。
+**输出里有 `WARN: <实例> stays out of <服务器组>` 时**，这台服务器留在了负载均衡外，回退和重发都不会放回它：确认它上面的站点正常后，用 `aca lb restore <站点> <实例>` 放回。
 
 ### `aca rollback`
 
@@ -327,13 +332,13 @@ aca 在每台服务器上恢复被发布覆盖的文件、删除发布新增的�
 - **给出发布 ID，aca 一次撤掉那次发布和它之后的每次发布**，退到那次发布之前的版本。备份是一层层叠上去的，不能只撤中间的一次；每台服务器只停一次，中间的版本不启动。
 - **最多退到最早一份备份之前**，更早的版本只能重新发旧构建；有服务器已经清理掉要用的备份时 aca 报错，哪台服务器都不回退。
 - **回退前在跑的服务要是没起来**，说明退到的这一版也起不来：aca 报错，这台服务器上的服务停着，后面的服务器不再回退。先在这台服务器上查清楚：它用掉的备份已经删了，再回退一次会跳过它，只把别的服务器退到同一版。
-- **站点配了 `clb` 时，aca 回退每台服务器也和发布一样先摘出负载均衡**，已经留在外面的服务器先回退；再摘一台就没有服务器接流量时 aca 报错停下，把回退好的服务器用 `aca clb restore` 放回后再回退一次。
+- **站点配了负载均衡时，aca 回退每台服务器也和发布一样先摘出负载均衡**，已经留在外面的服务器先回退；再摘一台就没有服务器接流量时 aca 报错停下，把回退好的服务器用 `aca lb restore` 放回后再回退一次。
 
-### `aca clb`
+### `aca lb`
 
-用 `aca clb <站点>` 看站点每台服务器在 CLB 默认服务器组里的权重，aca 摘下后没放回的会注明原来的权重；用 `aca clb restore <站点> <实例>` 把这台服务器的权重调回原来的值。`restore` 和发布占同一份租约，这个站点正发着时它报错：那台服务器可能正停着站。
+用 `aca lb <站点>` 看站点每台服务器在负载均衡服务器组里的权重，aca 摘下后没放回的会注明原来的权重；用 `aca lb restore <站点> <实例>` 把这台服务器的权重调回原来的值。`restore` 和发布占同一份租约，这个站点正发着时它报错：那台服务器可能正停着站。
 
-- **原来的权重记在本机 `~/.aca/clb/`**：aca 摘服务器之前记下，放回后删掉。换一台机器，或者服务器不是 aca 摘的，没有记录可用，要用 `--weight` 给出权重。
+- **原来的权重记在本机 `~/.aca/clb/`、`~/.aca/alb/`、`~/.aca/nlb/` 下**：aca 摘服务器之前记下，放回后删掉。换一台机器，或者服务器不是 aca 摘的，没有记录可用，要用 `--weight` 给出权重。
 
 ### `aca certs`
 
@@ -365,7 +370,7 @@ aca 在同一批服务器上，把正在用同名证书（按证书使用者名�
   aca run <实例> "Start-Service '<服务名>'"   # 发的是服务
   ```
 
-- **配了 `clb` 的站点，以上两种情况下正在处理的服务器都留在负载均衡外**，输出里有 `WARN: <实例> stays out of CLB`，处理办法见"发布失败后"。aca 被中途终止（比如 Ctrl+C）时也留在外面，只是没有这行 WARN，同样用 `aca clb restore` 放回。
+- **配了负载均衡的站点，以上两种情况下正在处理的服务器都留在负载均衡外**，输出里有 `WARN: <实例> stays out of <服务器组>`，处理办法见"发布失败后"。aca 被中途终止（比如 Ctrl+C）时也留在外面，只是没有这行 WARN，同样用 `aca lb restore` 放回。
 
 ## 免责声明
 

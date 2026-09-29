@@ -15,7 +15,7 @@ Deploy IIS sites and Windows services to Windows ECS instances automatically, ro
 - **Nothing else to install and no ports to open on the servers**: aca works through Alibaba Cloud [Cloud Assistant](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-10) and needs just an AccessKey.
 - **A pre-check before every deploy**: it blocks a deploy with a stale build or assembly references that fail only when the code runs, or one that needs a .NET Framework version the server lacks.
 - **aca doesn't overwrite the `web.config` of a .NET Framework site whole**: it merges in only what the build decides, such as binding redirects, and leaves connection strings alone.
-- **aca deploys to multiple servers automatically**: one server at a time, it stops the site or service, backs up, copies over, starts and checks it, and stops at the first failure; with CLB, it takes the server out of the load balancer first and puts it back after.
+- **aca deploys to multiple servers automatically**: one server at a time, it stops the site or service, backs up, copies over, starts and checks it, and stops at the first failure; with a load balancer (CLB, ALB or NLB), it takes the server out first and puts it back after.
 - **You can roll back a bad deploy**: aca backs up the files every deploy overwrites, and one `aca rollback` can undo several deploys.
 - **See what each server really has**: `aca diff` compares file contents across servers, and `aca certs` shows the certificates actually served.
 - **Replace certificates across servers with `aca certs replace`**: aca does a handshake on the server itself afterwards and switches back to the old certificate if anything is wrong.
@@ -77,10 +77,10 @@ The keys of `sites` are IIS site names, with an application under a site written
 | `overwriteConfig` | When `true`, the environment config (see the `aca deploy` section) is overwritten as a whole with the package's copy like any other file, without listing it in `exclude`: for projects that keep no environment values in that file, such as keeping them all in files that `configSource` points to and that are listed in `exclude` |
 | `stage` | Names the staging site: this site only takes the package that was the latest successful deploy on the staging site, and not once the staging site has rolled it back; `--skip-stage` skips this requirement. `--from-stage` deploys exactly that package; given a local path, aca compares the zip it would upload, so a rebuild is a different package, and both sides must use the same kind of input: both a directory, or both the same zip file |
 | `keep` | How many backups of the site each server keeps, 5 by default; `rollback` can undo at most that many of the latest deploys |
-| `clb` | ID of the Classic Load Balancer (CLB) instance in front of the site, which must forward the site's requests through its default server group: before `deploy` or `rollback` works on each server, aca takes it out of the load balancer; see `aca deploy` |
+| `clb`<br>`alb`<br>`nlb` | The load balancer server group the site's requests go through, at most one of the three: before `deploy` or `rollback` works on each server, aca takes it out of this group; see `aca deploy`. `clb` takes a Classic Load Balancer (CLB) instance ID (`lb-`, for its default server group) or vServer group ID (`rsp-`); `alb` and `nlb` take the ID of an Application or Network Load Balancer server group (`sgp-`) |
 | `project`<br>`note` | Only shown by `aca sites` and `aca services`, to help find the right site or service |
 
-The keys of `services` are Windows service names (the ones `sc query` lists, not the display names). The fields are the same as for a site, without `stage` and `clb`, plus a required `dir`: the installation directory on the servers; aca checks that the program the service runs (its executable, or for a service started by `dotnet.exe`, the `.dll` after it) really is inside it and refuses to deploy otherwise.
+The keys of `services` are Windows service names (the ones `sc query` lists, not the display names). The fields are the same as for a site, without `stage` and the three load balancer fields, plus a required `dir`: the installation directory on the servers; aca checks that the program the service runs (its executable, or for a service started by `dotnet.exe`, the `.dll` after it) really is inside it and refuses to deploy otherwise.
 
 ### Applications under a site
 
@@ -101,7 +101,9 @@ Credentials are resolved by the Alibaba Cloud SDK's [default credential chain](h
 | --- | --- |
 | ECS | `ecs:DescribeInstances`, `ecs:DescribeCloudAssistantStatus` (without it `aca instances` can't show the state of the Cloud Assistant client), `ecs:RunCommand`, `ecs:DescribeInvocationResults` |
 | OSS | `oss:PutObject`, `oss:GetObject`, `oss:ListObjects`, `oss:GetBucketPolicyStatus`, `oss:DeleteObject`; on a versioned bucket, `run -o`, `pull`, `logs`, `events`, `diff` and `certs replace` need `oss:DeleteObjectVersion` to delete the files they pass through OSS |
-| CLB | For sites with `clb`: `slb:DescribeLoadBalancerAttribute`, `slb:DescribeLoadBalancerListeners`, `slb:DescribeHealthStatus`, `slb:SetBackendServers` |
+| CLB | For sites with `clb`: `slb:DescribeLoadBalancerListeners`, `slb:DescribeHealthStatus`; plus `slb:DescribeLoadBalancerAttribute`, `slb:SetBackendServers` for an instance ID, or `slb:DescribeVServerGroupAttribute`, `slb:SetVServerGroupAttribute`, `slb:DescribeRules` for a vServer group ID |
+| ALB | For sites with `alb`: `alb:ListServerGroupServers`, `alb:UpdateServerGroupServersAttribute`, `alb:ListServerGroups`, `alb:ListListeners`, `alb:GetListenerHealthStatus` |
+| NLB | For sites with `nlb`: `nlb:ListServerGroupServers`, `nlb:UpdateServerGroupServersAttribute`, `nlb:ListServerGroups`, `nlb:ListLoadBalancers`, `nlb:ListListeners`, `nlb:GetListenerHealthStatus` |
 | Certificate Management Service | To take certificates from the cloud: `yundun-cert:ListUserCertificateOrder`, `yundun-cert:GetUserCertificateDetail`; the service authorizes per operation, so the resource can only be `*` |
 
 > [!WARNING]
@@ -163,8 +165,8 @@ aca status                                      # a line per server for every si
 aca rollback "Default Web Site" --check         # the backups each server still has, their size, and which deploys would be undone
 aca rollback "Default Web Site"                 # roll back the latest deploy
 aca rollback "Default Web Site" 20260918T020100Z  # roll back that deploy and every deploy after it
-aca clb "Default Web Site"                      # weight of each server in the CLB
-aca clb restore "Default Web Site" web1         # put web1, taken out earlier, back into the load balancer
+aca lb "Default Web Site"                       # weight of each server in the load balancer server group
+aca lb restore "Default Web Site" web1          # put web1, taken out earlier, back into the load balancer
 ```
 
 **Certificates**
@@ -280,12 +282,15 @@ The environment config is a site's `web.config` or a service's `<executable>.exe
   - **An http binding comes first**; a redirect to one of the site's own https bindings is followed to that binding, without validating the certificate. A site without an http binding is checked over an https binding.
   - **A redirect to another site** (such as a separate site that only redirects) leaves just the redirect's status code, which says nothing about whether the application started.
 - **aca deploys the servers one at a time** and stops at the first failure; servers already deployed are not rolled back automatically.
-- **For a site with `clb`, aca takes each server out of the load balancer before deploying to it**: it sets the server's weight in the CLB default server group to 0, so the CLB sends it no requests while the site is stopped (including those for other sites on this default server group); once the server deploys successfully, aca restores the weight and moves on to the next one.
-  - **aca only takes a server out while another server in the default server group is taking traffic** (weight above 0, every enabled health check normal): when every other server has weight 0, aca reports an error and stops right away; when some have weight but their health checks haven't recovered yet, it waits up to 5 minutes.
+- **For a site with a load balancer (`clb`, `alb` or `nlb`), aca takes each server out of the load balancer before deploying to it**: it sets the server's weight in the configured server group to 0, so the load balancer sends it no requests while the site is stopped (including those for other sites on this server group); once the server deploys successfully, aca restores the weight and moves on to the next one.
+  - **aca only takes a server out while another server in the group is taking traffic** (weight above 0, normal on every listener and forwarding rule that forwards to the group with health checks enabled): when every other server has weight 0, aca reports an error and stops right away; when some have weight but their health checks haven't recovered yet, it waits up to 5 minutes.
+  - **The health status APIs lag behind the load balancer's own judgment, possibly by a minute or two**: aca cannot see that another server has just failed and takes this one out anyway; a server that has just recovered takes aca a while longer to trust.
   - **aca leaves a server whose weight is already 0 as it is**, and deploys to it as usual.
-  - **A server that fails after its site was stopped stays out of the load balancer**: the CLB health check may not probe this site, so putting it back could send users to a site that didn't start or was broken by the deploy. A server that fails before its site is stopped (say, disk space ran out again) is put back.
-  - **Weights only affect new connections**: layer-7 (HTTP/HTTPS) listeners open a new connection to the server for every request, so they are not affected; connections already established through layer-4 (TCP/UDP) listeners stay on the server and break when its site stops.
-  - **Sites with the same `clb` can't be deployed or rolled back at the same time**: aca holds the lease (below) on the CLB as well as on the site.
+  - **A server that fails after its site was stopped stays out of the load balancer**: the load balancer's health check may not probe this site, so putting it back could send users to a site that didn't start or was broken by the deploy. A server that fails before its site is stopped (say, disk space ran out again) is put back.
+  - **Weights only affect new connections**: ALB and CLB layer-7 (HTTP/HTTPS) listeners forward each request on its own, so they are not affected; connections already established through layer-4 listeners (CLB TCP/UDP, NLB) stay on the server and break when its site stops, even with connection draining turned on.
+  - **When a server is in the server group on several ports, aca reports an error and deploys to no server**: taking out one entry leaves the others taking traffic.
+  - **When the ALB server group or an NLB instance has cross-zone load balancing turned off, or the server group has IP version affinity turned on, aca reports an error and deploys to no server**: a server then only takes the traffic of its own zone or IP version, and aca cannot tell whether taking it out leaves that traffic without a server.
+  - **Sites with the same server group can't be deployed or rolled back at the same time**: aca holds the lease (below) on the server group as well as on the site.
 
 #### Leases and locks
 
@@ -317,7 +322,7 @@ Whether you undo this deploy or fix it and deploy again, first run `aca rollback
 > [!WARNING]
 > If you deploy again without rolling back first, the servers that got this deploy back up its files, so a rollback afterwards only takes them back to this deploy, not to the version before it.
 
-**When the output has `WARN: <instance> stays out of CLB`**, that server was left out of the load balancer, and neither a rollback nor a new deploy puts it back: once its sites work, put it back with `aca clb restore <site> <instance>`.
+**When the output has `WARN: <instance> stays out of <server group>`**, that server was left out of the load balancer, and neither a rollback nor a new deploy puts it back: once its sites work, put it back with `aca lb restore <site> <instance>`.
 
 ### `aca rollback`
 
@@ -327,13 +332,13 @@ On each server, aca restores the files a deploy overwrote, deletes the files and
 - **Given a deploy ID, aca undoes that deploy and every deploy after it in one go**, back to the version before that deploy. Backups stack on top of each other, so one in the middle can't be undone alone; each server stops only once, and the versions in between are never started.
 - **The version before the oldest backup is as far back as it goes**; anything earlier takes redeploying an older build. If a server has already pruned a backup the rollback needs, aca reports an error and rolls back no server.
 - **If a service that was running doesn't come back up**, the version rolled back to doesn't start either: aca reports an error, the service stays stopped on that server, and the remaining servers are left alone. Look into that server first: the backups it used are already gone, so rolling back again skips it and only takes the other servers to the same version.
-- **For a site with `clb`, aca takes each server out of the load balancer before rolling it back**, just as for a deploy, and rolls back servers already left out first; when taking out the next one would leave no server taking traffic, aca reports an error and stops: put the rolled-back server back with `aca clb restore`, then roll back again.
+- **For a site with a load balancer, aca takes each server out of the load balancer before rolling it back**, just as for a deploy, and rolls back servers already left out first; when taking out the next one would leave no server taking traffic, aca reports an error and stops: put the rolled-back server back with `aca lb restore`, then roll back again.
 
-### `aca clb`
+### `aca lb`
 
-Run `aca clb <site>` to list the weight of each server of the site in the default server group of its CLB, with the original weight noted for any server aca took out and hasn't put back; run `aca clb restore <site> <instance>` to set that server's weight back to the original. `restore` takes the same lease as a deploy, so it fails while the site is being deployed: the server may be stopped right then.
+Run `aca lb <site>` to list the weight of each server of the site in its load balancer server group, with the original weight noted for any server aca took out and hasn't put back; run `aca lb restore <site> <instance>` to set that server's weight back to the original. `restore` takes the same lease as a deploy, so it fails while the site is being deployed: the server may be stopped right then.
 
-- **The original weight is recorded on this machine under `~/.aca/clb/`**: aca records it before taking a server out and deletes it once the server is back. On another machine, or for a server aca didn't take out, there is no record, so give the weight with `--weight`.
+- **The original weight is recorded on this machine under `~/.aca/clb/`, `~/.aca/alb/` or `~/.aca/nlb/`**: aca records it before taking a server out and deletes it once the server is back. On another machine, or for a server aca didn't take out, there is no record, so give the weight with `--weight`.
 
 ### `aca certs`
 
@@ -365,7 +370,7 @@ On the same servers, aca switches every HTTPS binding that uses a certificate wi
   aca run <instance> "Start-Service '<service>'"   # for a service
   ```
 
-- **For a site with `clb`, in both cases above the server being worked on stays out of the load balancer**, and the output has `WARN: <instance> stays out of CLB`; see "After a failed deploy". If aca itself is stopped halfway (Ctrl+C, for example), the server stays out too, just without that WARN line; put it back with `aca clb restore` all the same.
+- **For a site with a load balancer, in both cases above the server being worked on stays out of the load balancer**, and the output has `WARN: <instance> stays out of <server group>`; see "After a failed deploy". If aca itself is stopped halfway (Ctrl+C, for example), the server stays out too, just without that WARN line; put it back with `aca lb restore` all the same.
 
 ## Disclaimer
 

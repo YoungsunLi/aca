@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { hostname, userInfo } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { type Config, getTarget } from './config.ts';
+import { type Config, getTarget, lbRef } from './config.ts';
 import { list, readJson, remove, upload } from './oss.ts';
 
 /** 别人超过这么久没见着续约就把租约抢走 */
@@ -24,18 +24,19 @@ const since = (s: Stamp) => Math.max(performance.now() - s.mono, Date.now() - s.
 /** check：续不上租约时抛错。每动一台服务器前调一次，别在接手的那个 aca 手底下接着改 */
 export type Lease = { check(): void; release(): Promise<void> };
 
-/** 发布、回退整轮持有；站点配了 `clb` 的连 CLB 一起持有，同一个 CLB 上别的站点得排队 */
+/** 发布、回退整轮持有；站点配了负载均衡的连它的服务器组一起持有，同一个组里别的站点得排队 */
 export async function targetLease(cfg: Config, name: string, what: string): Promise<Lease> {
   const held: Lease[] = [];
   try {
-    // 先站点、再应用、最后 CLB，顺序固定：两个 aca 各拿到一个再互等就是死锁
+    // 先站点、再应用、最后服务器组，顺序固定：两个 aca 各拿到一个再互等就是死锁
     // 统一小写：IIS 站点名和服务名都不分大小写，两份配置写成 App 和 app 就会各拿各的租约
     const target = getTarget(cfg, name);
     // 停站点会连带停掉站点下的应用，发应用时连站点一起占着
     const site = name.split('/')[0];
     if (target.kind === 'site' && site !== name) held.push(await acquire(cfg, `site/${encodeURIComponent(site.toLowerCase())}`, what));
     held.push(await acquire(cfg, `${target.kind}/${encodeURIComponent(name.toLowerCase())}`, what));
-    if (target.kind === 'site' && target.clb) held.push(await acquire(cfg, `clb/${target.clb}`, what));
+    const lb = target.kind === 'site' ? lbRef(target) : undefined;
+    if (lb) held.push(await acquire(cfg, lb.scope, what));
   } catch (e) {
     await release(held);
     throw e;

@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { Command } from 'commander';
 import { cloudSource, listCloudCerts } from './cas.ts';
 import { checkCerts, readSource, replaceCert, type ReplaceOptions } from './certs.ts';
-import { isWeight, siteClb } from './clb.ts';
 import { getSite, getTarget, loadConfig, relativePath, targetVars } from './config.ts';
 import { deploy, type DeployOptions } from './deploy.ts';
 import { diff, printDiff } from './diff.ts';
 import { discover, printDiscovery } from './discover.ts';
 import { type Assistant, Ecs, type RunResult } from './ecs.ts';
+import { isWeight, siteLb } from './lb.ts';
 import { targetLease } from './lease.ts';
 import { type LogOptions, readEvents, readLogs, type Tail } from './logs.ts';
 import { HOME_WAIT, overview } from './overview.ts';
@@ -156,22 +156,22 @@ program.command('rollback <target> [deploy]').description('Roll back a deploy of
     else await reportEach(rollback(cfg, name, deployId));
   });
 
-const clb = program.command('clb <site>').description('Show the weight of each server of the site in the default server group of its CLB')
+const lb = program.command('lb <site>').description('Show the weight of each server of the site in the server group of its load balancer')
   .action(async (site: string) => {
     const cfg = loadConfig();
-    await siteClb(cfg, site).check(getSite(cfg, site).instances);
+    await siteLb(cfg, site).check(getSite(cfg, site).instances);
   });
 
-clb.command('restore <site> <instance>').description('Put a server back into the CLB of the site with the weight aca recorded on this machine when taking it out, or with --weight')
+lb.command('restore <site> <instance>').description('Put a server back into the load balancer of the site with the weight aca recorded on this machine when taking it out, or with --weight')
   .option('--weight <n>', 'weight from 1 to 100, for a server aca has no record of')
   .action(async (site: string, instance: string, opts: { weight?: string }) => {
     const weight = opts.weight === undefined ? undefined : Number(opts.weight);
     if (weight !== undefined && !isWeight(weight)) throw new Error(`--weight must be an integer from 1 to 100, got "${opts.weight}"`);
     const cfg = loadConfig();
     // 占着和发布同一份租约：正发着的那台服务器停着站，放回去就会把请求转给它
-    const held = await targetLease(cfg, site, `clb restore ${site} ${instance}`);
+    const held = await targetLease(cfg, site, `lb restore ${site} ${instance}`);
     try {
-      await siteClb(cfg, site, held).restore(instance, weight);
+      await siteLb(cfg, site, held).restore(instance, weight);
     } finally {
       await held.release();
     }

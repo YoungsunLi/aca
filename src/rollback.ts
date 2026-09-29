@@ -1,6 +1,6 @@
-import { clbOf, outOfClb } from './clb.ts';
 import { type Config, getTarget, targetVars } from './config.ts';
 import { Ecs, type RunResult } from './ecs.ts';
+import { lbOf, outOfLb } from './lb.ts';
 import { targetLease } from './lease.ts';
 import { renderScript, targetLibs } from './ps.ts';
 
@@ -61,15 +61,15 @@ export async function* rollback(cfg: Config, name: string, deployId?: string): A
     const plan = await planRollback(cfg, name, deployId);
     printPlan(plan);
     const ecs = new Ecs(cfg, held);
-    const clb = target.kind === 'site' ? clbOf(cfg, name, held) : undefined;
+    const lb = target.kind === 'site' ? lbOf(cfg, name, held) : undefined;
     const steps = plan.steps.filter((s) => s.undo.length);
-    const weights = await clb?.check(steps.map((s) => s.name));
+    const weights = await lb?.check(steps.map((s) => s.name));
     // 已经留在负载均衡外的先回退：两台服务器的站点发坏一台时，先回退另一台会因为摘了它就没人接流量而报错停下
     steps.sort((a, b) => Number(weights?.get(b.name) === 0) - Number(weights?.get(a.name) === 0));
     for (const { name: instance, undo } of steps) {
       held.check();
       const script = renderScript('rollback', { ...targetVars(name, target), DEPLOYS: undo.map((b) => b.deployId).join('\n') }, [...targetLibs(cfg, name), 'inspect', 'release', 'tls']);
-      const r = yield* outOfClb(clb, held, instance, () => ecs.runPowerShell(instance, script, 600));
+      const r = yield* outOfLb(lb, instance, () => ecs.runPowerShell(instance, script, 600));
       if (r.status !== 'Success') throw new Error(`${instance}: rollback failed`);
     }
   } finally {
