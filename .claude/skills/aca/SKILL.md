@@ -43,15 +43,15 @@ description: 用 aca CLI 管理阿里云 ECS（Windows Server）并把站点发�
 - `aca logs <站点> [-n 行数] [--since 时间] [--until 时间] [--httperr]` — 每台服务器上这个站点最新的 IIS 日志。日志里的时间是 UTC，`--since`、`--until` 写本机时间。站点报 503 或连接被断开、IIS 日志里却没有这些请求时，加 `--httperr --since <时间>` 看没进到 IIS、被 HTTP.sys 直接回错误或断开的请求
 - `aca events <站点或服务> [-n 条数] [--since 时间] [--until 时间]` — 每台服务器上和这个站点或服务有关的 Windows 事件，应用池停了、站点或服务起不来、服务意外停止时先看它。时间是服务器本地时间；第一行写着每个日志最早的记录，比它早的时间查不到，不能据此说那时没出事
 - `aca status [站点或服务]` — 每台服务器上的状态、最新文件的时间和最近的发布记录，回答"现在跑的是哪一版"；不给目标时列出每个站点和服务，找没起来的站点或没发齐的服务器时先跑它
-- `aca diff <站点或服务> [目录或文件]` — 按内容哈希比对每台服务器上的文件，几台服务器表现不一样时用。站点目录里的日志、上传文件每台服务器本来就不一样，先比 `bin` 往往就够；服务只比 dll 和 exe，`exclude` 的路径不比
-- `aca certs` — 每台服务器上运行中站点的每个 https 绑定实际发出的证书；`handshake failed` 且连接被重置，多半是这个绑定用的证书已从服务器上删掉
+- `aca diff <站点或服务> [目录或文件]` — 按内容哈希比对每台服务器上的文件，几台服务器表现不一样时用。站点目录里的日志、上传文件每台服务器本来就不一样，先比 `bin` 往往就够；服务只比 dll、exe 和 .NET Core 的 runtimeconfig、deps 两种 json，`exclude` 的路径不比
+- `aca certs` — 每台服务器上运行中站点的每个 https 绑定实际返回的证书；`handshake failed` 且连接被重置，多半是这个绑定用的证书已从服务器上删掉
 - `aca certs cloud` — 数字证书管理服务里没过期的证书
-- `aca certs replace <pfx> --password-file <文件> [--check]`、`aca certs replace --from-cloud <证书 ID> [--check]` — 把用着同名证书的 https 绑定全部换成这张证书；证书在数字证书管理服务里（续期后多半如此）时用 `--from-cloud`，只支持 RSA 证书；报 `does not expire later` 多半是拿错了文件
+- `aca certs replace <pfx> --password-file <文件> [--check]`、`aca certs replace --from-cloud <证书 ID> [--check]` — 把用着同名证书的 https 绑定全部换成这张证书；证书在数字证书管理服务里（续期后多半如此）时用 `--from-cloud`；报 `does not expire later` 多半是拿错了文件
 - `aca deploy <站点或服务> [目录或 zip] [--check] [-m "<提交范围或分支>"] [--from-stage]` — 见发布流程
 - `aca rollback <站点或服务> [发布 ID] [--check]` — 不给发布 ID 只撤最近一次发布；给了就撤掉那次和之后的每次，不能只撤中间的一次：
   - 用户说"退到某一版"时，要给的是那一版之后第一次发布的 ID，先拿 `--check` 的输出和用户对清楚；每台服务器只留最近 `keep` 份备份（默认 5），更早的只能重发旧构建；
-  - 每台服务器要撤的（`undo`）应该是它发布记录里最近几次还没回退的发布，`skipped` 的服务器应该没参与这些发布或已单独回退过。`aca status` 只显示 5 条，不够就用 `aca run` 读站点目录旁的 `<站点目录>.aca-log.txt`（目录嵌在所在站点、同站点别的应用或虚拟目录里的应用程序，在最外层目录旁的 `<那个目录>.aca-apps\` 下）。对不上说明有备份被人删了，回退会跳过被删的那次、恢复出从没发布过的混合版本，停下来告诉用户；
-  - 报 `Files restored, but service Stopped` 时停下来告诉用户，别再跑 `aca rollback`：这台会被跳过，后面的服务器也会退到这个起不来的版本。
+  - 每台服务器要撤的（`undo`）应该是它发布记录里最近几次还没回退的发布，`skipped` 的服务器应该没参与这些发布或已单独回退过。`aca status` 只显示 5 条，不够就用 `aca run` 读目录旁的 `<目录>.aca-log.txt`（目录嵌在所在站点、同站点别的应用或虚拟目录里的应用程序，在 `<最外层目录>.aca-apps\` 下）。对不上说明有备份被人删了，回退会跳过被删的那次、恢复出从没发布过的混合版本，停下来告诉用户；
+  - 回退服务报 `Files restored, but` 时停下来告诉用户，别再跑 `aca rollback`：再跑一次，这台服务器上的服务不会被启动，后面的服务器却会退到这个起不来的版本。
 - `aca lb <站点>` — 站点每台服务器在负载均衡里的权重，0 就是不接流量
 - `aca lb restore <站点> <实例>` — 把 aca 摘下的服务器放回负载均衡；报 `No record of the weight` 时 `--weight` 用摘出时 WARN 里 `was` 后面的数，找不到就问用户
 - `aca reboot <实例ID或别名...> [--check]` — 按给出的顺序重启，一台服务器恢复了才重启下一台；配了负载均衡的先摘出、恢复后放回
@@ -59,7 +59,7 @@ description: 用 aca CLI 管理阿里云 ECS（Windows Server）并把站点发�
 ## 发布流程
 
 1. 站点必须在配置的 `sites` 里、服务在 `services` 里，不在的不能发。要加新的，先跑 `aca discover` 看它在每台服务器上的状态、目录和最新文件，同名站点在别的服务器上可能是早已停用的副本；草稿给用户确认后再写进配置。
-2. `--check` 的结果尤其要指出 `New DLLs`（可能发错了目标）和 `Source maps in package`（发布从不删除服务器上的文件，发上去后再发不带 source map 的包也清不掉）。`References this deploy breaks` 多半是升级了 NuGet 包没带绑定重定向：让用户在项目配置里补上，包带着环境配置再发。
+2. `--check` 的结果尤其要指出 `New DLLs`（可能发错了站点或服务）和 `Source maps in package`（发布从不删除服务器上的文件，发上去后再发不带 source map 的包也清不掉）。`References this deploy breaks` 多半是升级了 NuGet 包没带绑定重定向：让用户在项目配置里补上，包带着环境配置再发。
 3. 确认时告诉用户发布会让站点或服务停几秒到几十秒。配了 `stage` 的正式站用 `--from-stage`（`--check` 时也加上），发的是预发布站验证过的那个包。报错里有 `without credentials` 时停下来告诉用户，不要自己改 bucket 的权限或防盗链：里面可能有别的文件要公开。
 4. 某台服务器发布失败时，aca 不再发后面的服务器，已发布的不会自动回退，失败的那台服务器上会重新启动站点或服务。首页 5xx 或连不上且和发布前不同也算失败；发布前后一样的 5xx 不算，但要告诉用户这个站首页本来就不正常。
 5. 被云助手强杀（输出 `[Timeout]`）时，站点或服务可能停着、没有发布记录、文件可能只覆盖了一半：先跑 `aca rollback <站点> --check` 给用户看，这台服务器要撤的是这次发布（发布 ID 是开始时的 UTC 时间）就回退，否则文件没动过，用 `aca run` 启动站点和应用池或服务。
