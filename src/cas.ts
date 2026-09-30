@@ -8,12 +8,20 @@ import type { Config } from './config.ts';
 export type CloudCert = { id: string; name: string; common: string; expires: string; days: number; status: string };
 
 const DAY = 86400000;
-// 数字证书管理服务不分地域，证书都挂在这一个端点上
-const newClient = (cfg: Config) => new $Cas.default(new $OpenApi.Config({ credential: cfg.credential, endpoint: 'cas.aliyuncs.com' }));
+// 数字证书管理服务不分地域，但中国站、国际站的证书各在各的接入点上；调错了只会列出空表、按 ID 取报 NotFound
+const CHINA = 'cas.aliyuncs.com';
+const INTL = 'cas.ap-southeast-1.aliyuncs.com';
+const newClient = (cfg: Config, endpoint: string) => new $Cas.default(new $OpenApi.Config({ credential: cfg.credential, endpoint }));
 
 /** 数字证书管理服务里没过期的证书，最急的排在最前；过期的要 status='EXPIRED' 才列得出来，换上去的证书总得是没过期的 */
 export async function listCloudCerts(cfg: Config): Promise<CloudCert[]> {
-  const client = newClient(cfg);
+  let certs = await listAt(cfg, CHINA);
+  if (!certs.length) certs = await listAt(cfg, INTL);
+  return certs.sort((a, b) => a.days - b.days);
+}
+
+async function listAt(cfg: Config, endpoint: string): Promise<CloudCert[]> {
+  const client = newClient(cfg, endpoint);
   const certs: CloudCert[] = [];
   for (let page = 1; ; page++) {
     // CERT 才是证书本身：默认的证书资源包列出的是申请记录，没有证书 ID，取不出 PEM
@@ -29,17 +37,19 @@ export async function listCloudCerts(cfg: Config): Promise<CloudCert[]> {
         status: c.status ?? '',
       });
     }
-    if (!list.length || certs.length >= (body?.totalCount ?? 0)) break;
+    if (!list.length || certs.length >= (body?.totalCount ?? 0)) return certs;
   }
-  certs.sort((a, b) => a.days - b.days);
-  return certs;
 }
 
 /** 取云端证书的 PEM 在本机合成 PFX：密码一次性生成，明文私钥不落盘 */
 export async function cloudSource(cfg: Config, id: string): Promise<CertSource> {
   const certId = Number(id);
   if (!Number.isInteger(certId) || certId <= 0) throw new Error(`--from-cloud takes a certificate ID as listed by aca certs cloud, got "${id}"`);
-  const { body } = await newClient(cfg).getUserCertificateDetail(new $Cas.GetUserCertificateDetailRequest({ certId }));
+  const detail = (endpoint: string) => newClient(cfg, endpoint).getUserCertificateDetail(new $Cas.GetUserCertificateDetailRequest({ certId }));
+  const { body } = await detail(CHINA).catch((e: unknown) => {
+    if ((e as { code?: string }).code !== 'NotFound') throw e;
+    return detail(INTL);
+  });
   if (!body?.cert || !body.key) throw new Error(`Certificate ${id} has no certificate or private key to download; export a PFX in the console and pass the file instead`);
 
   const chain = (body.cert.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g) ?? []).map((pem) => new X509Certificate(pem));
