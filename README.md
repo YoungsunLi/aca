@@ -10,7 +10,7 @@
 
 </div>
 
-在 Windows ECS 上自动发布 IIS 站点和 Windows 服务，也能回退、执行 PowerShell、检查和更换 SSL 证书。
+在 Windows ECS 上自动发布 IIS 站点和 Windows 服务，也能回退、执行 PowerShell、打开远程桌面、检查和更换 SSL 证书。
 
 - **服务器上不用另装东西、不用开端口**：aca 经[阿里云云助手](https://help.aliyun.com/zh/ecs/user-guide/overview-10)操作服务器，只需 AccessKey 和一个 OSS bucket。
 - **一条命令发完所有服务器**：aca 发完一台再发下一台，每台都是停下站点或服务、备份、覆盖、启动、检查，失败就停；配了负载均衡（CLB、ALB、NLB）还先把这台服务器摘出，发完放回。
@@ -18,6 +18,7 @@
 - **.NET Framework 项目的 `web.config` 以服务器上那份为准**：连接串这类按服务器填的值不动，aca 只把绑定重定向这类由构建决定的部分合进去。
 - **发坏了退得回去**：aca 每次发布都备份被覆盖的文件，用 `aca rollback` 一次能退回多次发布。
 - **排查不用登录服务器**：用 `aca logs`、`aca events` 一次取回一个站点在每台服务器上的 IIS 日志和相关的 Windows 事件，用 `aca diff` 找出哪台服务器的文件不一样。
+- **支持远程桌面**：用 `aca rdp <服务器>` 经云助手会话管理打开，不用公网 IP，安全组也不用放行 3389。
 - **查和换 SSL 证书**：用 `aca certs` 查每台服务器握手时实际返回的证书和剩余天数，用 `aca certs replace` 批量换，aca 换完在服务器本机握手，不对就换回旧证书。
 - **附带 Agent Skill**：对 Claude Code、Codex 等 AI Agent 说"把 MyApp 发到测试站"，它会先跑 `--check` 把结果给你看，等你确认了再发；说"给每台服务器做个体检"，它能用 `aca run` 查磁盘被什么占满、数据库有没有在备份、多久没装补丁、哪些端口在监听等。
 
@@ -30,7 +31,7 @@
 - [配置](#配置)：[站点下的应用程序](#站点下的应用程序)、[凭证和权限](#凭证和权限)
 - [约束](#约束)
 - [命令](#命令)
-  - [`aca run`](#aca-run)、[`aca diff`](#aca-diff)
+  - [`aca run`](#aca-run)、[`aca rdp`](#aca-rdp)、[`aca diff`](#aca-diff)
   - [`aca deploy`](#aca-deploy)：[预检查](#预检查)、[环境配置](#环境配置)、[负载均衡](#负载均衡)、[发布失败后](#发布失败后)
   - [`aca reboot`](#aca-reboot)、[`aca certs`](#aca-certs)、[`aca certs replace`](#aca-certs-replace)
 - [免责声明](#免责声明)
@@ -108,7 +109,7 @@ IIS 里挂在站点下的应用程序（IIS 管理器里"添加应用程序"建�
 
 | 产品 | 权限 |
 | --- | --- |
-| ECS | `ecs:DescribeInstances`、`ecs:DescribeCloudAssistantStatus`（没有它 `aca instances` 看不到云助手客户端的状态）、`ecs:RunCommand`、`ecs:DescribeInvocationResults` |
+| ECS | `ecs:DescribeInstances`、`ecs:DescribeCloudAssistantStatus`（没有它 `aca instances` 看不到云助手客户端的状态）、`ecs:RunCommand`、`ecs:DescribeInvocationResults`、`ecs:StartTerminalSession`（`aca rdp`） |
 | OSS | `oss:PutObject`、`oss:GetObject`、`oss:ListObjects`、`oss:GetBucketPolicyStatus`、`oss:DeleteObject`；bucket 开了版本控制时，`run -o`、`pull`、`push`、`logs`、`events`、`diff` 和 `certs replace` 删 OSS 上中转的文件要 `oss:DeleteObjectVersion` |
 | CLB | 站点配了 `clb` 时要：`slb:DescribeLoadBalancerListeners`、`slb:DescribeHealthStatus`；配的是实例 ID 时另要 `slb:DescribeLoadBalancerAttribute`、`slb:SetBackendServers`，是虚拟服务器组 ID 时另要 `slb:DescribeVServerGroupAttribute`、`slb:SetVServerGroupAttribute`、`slb:DescribeRules` |
 | ALB | 站点配了 `alb` 时要：`alb:ListServerGroupServers`、`alb:UpdateServerGroupServersAttribute`、`alb:ListServerGroups`、`alb:ListListeners`、`alb:GetListenerHealthStatus` |
@@ -152,6 +153,7 @@ aca services                                    # 列出配置里的 Windows 服
 aca run web1 "Get-Website | select name,state"  # 以 SYSTEM 执行任意 PowerShell
 aca run web1 --file ./check.ps1                 # 执行文件里的脚本，带 $、引号或换行时用它
 aca run web1 --file ./list.ps1 -o list.txt      # 输出存进本机文件，不受云助手输出上限的限制
+aca rdp web1                                    # 打开 web1 的远程桌面
 aca pull web1 "C:\inetpub\logs\LogFiles\W3SVC1\u_ex260919.log"  # 把服务器上的文件拉到本机当前目录
 aca push web1 ./rewrite_amd64.msi "C:\Windows\Temp"  # 把本机的文件送到服务器上的目录里
 aca logs "Default Web Site"                     # 每台服务器上这个站点最新的 20 行 IIS 日志，时间是 UTC
@@ -203,6 +205,14 @@ aca 以 SYSTEM 身份在服务器上执行 PowerShell，脚本以非 0 退出（
 - **脚本以 3010 或 3009 退出时，云助手客户端会接着重启或关掉服务器**：安装程序常以 3010 表示需要重启，别把它的退出码原样 `exit` 出去，装完用 `aca reboot` 重启。
 - **脚本最多约 18 KB（按纯英文算）**：云助手限定命令 base64 后 24 KB，aca 还要加上自己的代码；加 `-o` 时再少 2 到 5 KB。
 - **改站点和服务的文件用 `aca deploy`**：用 `aca run`、`aca push` 改的没有备份，`aca rollback` 管不了。
+
+### `aca rdp`
+
+Windows 上 aca 默认启动 mstsc，关掉窗口即结束；macOS、Linux 或加 `--no-launch` 时只建隧道并打印本机地址，用 RDP 客户端连接，按 Ctrl+C 结束。
+
+- **前提**：账号已开通[会话管理](https://help.aliyun.com/zh/ecs/user-guide/connect-to-an-instance-by-using-session-manager-2/)，RAM 有 `ecs:StartTerminalSession`，服务器上开着远程桌面（监听 3389 端口），云助手客户端支持会话管理（Windows 2.1.3.256 及以上）。
+- **单条会话带宽上限 200 kbit/s（约 25 KB/s）**：传文件用 `aca push`、`aca pull`，不走远程桌面。
+- **凭据由 RDP 客户端管理**：用服务器上的 Windows 账号登录；mstsc 保存的凭据按服务器区分，aca 不保存也不传递密码。
 
 ### `aca diff`
 

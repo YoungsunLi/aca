@@ -1,12 +1,13 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import $Ecs from '@alicloud/ecs20140526';
 import $OpenApi from '@alicloud/openapi-client';
+import { RuntimeOptions } from '@darabonba/typescript';
 import { type Config, instanceId } from './config.ts';
 import type { Lease } from './lease.ts';
 
 /** osType 是 windows 或 linux */
 export type Instance = { id: string; name: string; status: string; os: string; osType: string; publicIp: string; privateIp: string };
-export type Assistant = { online: boolean; version: string; heartbeat: string };
+export type Assistant = { online: boolean; version: string; heartbeat: string; supportSessionManager: boolean; osType: string };
 /** dropped：输出超过云助手上限被丢掉的字节数 */
 export type RunResult = { status: string; exitCode: number | undefined; output: string; error: string; dropped: number };
 
@@ -76,18 +77,38 @@ export class Ecs {
     return result;
   }
 
-  /** 当前地域每台服务器上云助手客户端的状态，按实例 ID */
-  async assistantStatus(): Promise<Map<string, Assistant>> {
+  /** 云助手客户端的状态，按实例 ID；不给 ids 时是当前地域的全部服务器（托管实例要按 ID 查才看得到） */
+  async assistantStatus(ids?: string[]): Promise<Map<string, Assistant>> {
     const result = new Map<string, Assistant>();
     let nextToken: string | undefined;
     do {
-      const { body } = await this.#client.describeCloudAssistantStatus(new $Ecs.DescribeCloudAssistantStatusRequest({ regionId: this.#region, maxResults: 50, nextToken }));
+      const { body } = await this.#client.describeCloudAssistantStatus(new $Ecs.DescribeCloudAssistantStatusRequest({
+        regionId: this.#region, instanceId: ids, maxResults: ids ? undefined : 50, nextToken,
+      }));
       for (const s of body?.instanceCloudAssistantStatusSet?.instanceCloudAssistantStatus ?? []) {
-        result.set(s.instanceId ?? '', { online: s.cloudAssistantStatus === 'true', version: s.cloudAssistantVersion ?? '', heartbeat: s.lastHeartbeatTime ?? '' });
+        result.set(s.instanceId ?? '', {
+          online: s.cloudAssistantStatus === 'true',
+          version: s.cloudAssistantVersion ?? '',
+          heartbeat: s.lastHeartbeatTime ?? '',
+          supportSessionManager: s.supportSessionManager === true,
+          osType: s.OSType ?? '',
+        });
       }
       nextToken = body?.nextToken || undefined;
     } while (nextToken);
     return result;
+  }
+
+  /** 会话管理的端口转发通道，url 交给 forwardPort 接上本机端口 */
+  async startTerminalSession(instance: string, port: number): Promise<string> {
+    const id = instanceId(this.#aliases, instance);
+    const { body } = await this.#client.startTerminalSessionWithOptions(new $Ecs.StartTerminalSessionRequest({
+      regionId: this.#region, instanceId: [id], portNumber: port,
+    }), new RuntimeOptions({ connectTimeout: 5000, readTimeout: 15_000 })).catch((e: Error) => {
+      throw new Error(`Could not start a Session Manager session on ${instance} (${id}): ${e.message}`, { cause: e });
+    });
+    if (!body?.webSocketUrl) throw new Error(`StartTerminalSession returned no WebSocket URL for ${instance} (${id})`);
+    return body.webSocketUrl;
   }
 
   /**

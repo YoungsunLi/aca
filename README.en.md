@@ -10,7 +10,7 @@
 
 </div>
 
-Deploy IIS sites and Windows services to Windows ECS instances automatically, roll them back, run PowerShell, and check or replace SSL certificates.
+Deploy IIS sites and Windows services to Windows ECS instances automatically, roll them back, run PowerShell, open a remote desktop, and check or replace SSL certificates.
 
 - **Nothing else to install and no ports to open on the servers**: aca works through Alibaba Cloud [Cloud Assistant](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-10) and needs just an AccessKey and an OSS bucket.
 - **One command deploys every server**: aca goes one server at a time: it stops the site or service, backs up, copies over, starts and checks it, and stops at the first failure; with a load balancer (CLB, ALB or NLB), it takes the server out first and puts it back after.
@@ -18,6 +18,7 @@ Deploy IIS sites and Windows services to Windows ECS instances automatically, ro
 - **.NET Framework projects keep the server's own `web.config`**: aca leaves connection strings and other per-server values alone and merges in only what the build decides, such as binding redirects.
 - **You can roll back a bad deploy**: aca backs up the files every deploy overwrites, and one `aca rollback` can undo several deploys.
 - **Troubleshoot without logging on to the servers**: use `aca logs` and `aca events` to fetch a site's IIS log and related Windows events from every server at once, and `aca diff` to find which server's files differ.
+- **Open a remote desktop**: `aca rdp <server>` opens one through Cloud Assistant Session Manager, with no public IP and no security group rule opening port 3389.
 - **Check and replace SSL certificates**: use `aca certs` to see the certificate each server actually serves in a handshake and the days it has left, and `aca certs replace` to switch certificates in bulk; aca does a handshake on the server itself afterwards and switches back to the old certificate if anything is wrong.
 - **Comes with an Agent Skill**: tell Claude Code, Codex or another AI agent "deploy MyApp to the test site", and it runs `--check` first, shows you the result and deploys after you confirm; ask it to "give every server a health check", and it can use `aca run` to find out what fills the disks, whether the databases are being backed up, how long since the last patch, which ports are listening and more.
 
@@ -30,7 +31,7 @@ Deploy IIS sites and Windows services to Windows ECS instances automatically, ro
 - [Configuration](#configuration): [Applications under a site](#applications-under-a-site), [Credentials and permissions](#credentials-and-permissions)
 - [Constraints](#constraints)
 - [Commands](#commands)
-  - [`aca run`](#aca-run), [`aca diff`](#aca-diff)
+  - [`aca run`](#aca-run), [`aca rdp`](#aca-rdp), [`aca diff`](#aca-diff)
   - [`aca deploy`](#aca-deploy): [Pre-check](#pre-check), [Environment config](#environment-config), [Load balancer](#load-balancer), [After a failed deploy](#after-a-failed-deploy)
   - [`aca reboot`](#aca-reboot), [`aca certs`](#aca-certs), [`aca certs replace`](#aca-certs-replace)
 - [Disclaimer](#disclaimer)
@@ -108,7 +109,7 @@ Credentials are resolved by the Alibaba Cloud SDK's [default credential chain](h
 
 | Product | Permissions |
 | --- | --- |
-| ECS | `ecs:DescribeInstances`, `ecs:DescribeCloudAssistantStatus` (without it `aca instances` can't show the state of the Cloud Assistant client), `ecs:RunCommand`, `ecs:DescribeInvocationResults` |
+| ECS | `ecs:DescribeInstances`, `ecs:DescribeCloudAssistantStatus` (without it `aca instances` can't show the state of the Cloud Assistant client), `ecs:RunCommand`, `ecs:DescribeInvocationResults`, `ecs:StartTerminalSession` (`aca rdp`) |
 | OSS | `oss:PutObject`, `oss:GetObject`, `oss:ListObjects`, `oss:GetBucketPolicyStatus`, `oss:DeleteObject`; on a versioned bucket, `run -o`, `pull`, `push`, `logs`, `events`, `diff` and `certs replace` need `oss:DeleteObjectVersion` to delete the files they pass through OSS |
 | CLB | For sites with `clb`: `slb:DescribeLoadBalancerListeners`, `slb:DescribeHealthStatus`; plus `slb:DescribeLoadBalancerAttribute`, `slb:SetBackendServers` for an instance ID, or `slb:DescribeVServerGroupAttribute`, `slb:SetVServerGroupAttribute`, `slb:DescribeRules` for a vServer group ID |
 | ALB | For sites with `alb`: `alb:ListServerGroupServers`, `alb:UpdateServerGroupServersAttribute`, `alb:ListServerGroups`, `alb:ListListeners`, `alb:GetListenerHealthStatus` |
@@ -152,6 +153,7 @@ aca services                                    # list the configured Windows se
 aca run web1 "Get-Website | select name,state"  # run any PowerShell as SYSTEM
 aca run web1 --file ./check.ps1                 # run the script in a file, for scripts with $, quotes or line breaks
 aca run web1 --file ./list.ps1 -o list.txt      # save the output to a local file, free of the Cloud Assistant output limit
+aca rdp web1                                    # open web1's remote desktop
 aca pull web1 "C:\inetpub\logs\LogFiles\W3SVC1\u_ex260919.log"  # copy a file from a server to the current directory
 aca push web1 ./rewrite_amd64.msi "C:\Windows\Temp"  # copy a local file into a directory on a server
 aca logs "Default Web Site"                     # the latest 20 lines of the site's IIS log on each server, in UTC
@@ -203,6 +205,14 @@ aca runs PowerShell on the server as SYSTEM; if the script exits non-zero (an un
 - **If the script exits with 3010 or 3009, the Cloud Assistant client restarts or shuts down the server right after**: installers often return 3010 to ask for a restart, so don't pass their exit code on with `exit`; restart with `aca reboot` after installing.
 - **A script can be about 18 KB of plain English text at most**: Cloud Assistant limits a command to 24 KB after base64, and aca adds code of its own; with `-o` it's 2 to 5 KB less.
 - **Change the files of sites and services with `aca deploy`**: whatever you change with `aca run` or `aca push` has no backup, and `aca rollback` can't undo it.
+
+### `aca rdp`
+
+On Windows, aca starts mstsc by default; closing its window ends the session. On macOS, Linux, or with `--no-launch`, aca only opens the tunnel and prints a local address for an RDP client; press Ctrl+C to end it.
+
+- **Requirements**: [Session Manager](https://www.alibabacloud.com/help/en/ecs/user-guide/connect-to-an-instance-by-using-session-manager-2/) enabled for the account, `ecs:StartTerminalSession` in RAM, Remote Desktop enabled on the server (listening on port 3389), and a Cloud Assistant client that supports Session Manager (Windows 2.1.3.256 or later).
+- **A session is capped at 200 kbit/s (about 25 KB/s)**: move files with `aca push` and `aca pull`, not through the remote desktop.
+- **The RDP client manages credentials**: sign in with a Windows account on the server; credentials saved by mstsc are separate for each server. aca neither stores nor passes the password.
 
 ### `aca diff`
 

@@ -16,10 +16,11 @@ import { type LogOptions, readEvents, readLogs, type Tail } from './logs.ts';
 import { HOME_WAIT, overview } from './overview.ts';
 import { renderBare, renderScript, targetLibs } from './ps.ts';
 import { pull, push, type Saved, save } from './pull.ts';
+import { rdp, type RdpOptions } from './rdp.ts';
 import { reboot } from './reboot.ts';
 import { planRollback, printPlan, rollback } from './rollback.ts';
 
-const program = new Command('aca').description('Run PowerShell on Windows ECS instances and deploy or roll back IIS sites and Windows services through Alibaba Cloud Cloud Assistant')
+const program = new Command('aca').description('Run PowerShell on Windows ECS instances, open a remote desktop, and deploy or roll back IIS sites and Windows services through Alibaba Cloud Cloud Assistant')
   .version(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
 
 program.command('instances').description('List ECS instances in the configured region, with the version of the Cloud Assistant client on each, or when it went offline').action(async () => {
@@ -73,6 +74,11 @@ program.command('run <instance> [script]').description('Run PowerShell on a serv
     if (opts.output) reportSaved(await save(cfg, instance, opts.output, 'run', timeout, (vars) => `$acaScript = {\n${script}\n}\n${renderBare('output', vars, ['upload'])}`));
     else report(await new Ecs(cfg).runPowerShell(instance, `& {\n${script}\n}`, timeout), '; if the script only reads, run it again with --output <file> to save all of it');
   });
+
+program.command('rdp <instance>').description('Open a remote desktop to a server (instance ID or alias from the config) through Cloud Assistant Session Manager, without a public IP or an open port; on Windows aca starts mstsc and closing it ends the session, on other systems it prints a local address to connect an RDP client to')
+  .option('--no-launch', 'only open the tunnel and print the local address; connect with any RDP client, press Ctrl+C to end')
+  .option('--resolution <size>', 'remote desktop size when aca starts mstsc, WIDTHxHEIGHT like 1280x720; mstsc uses its own setting when omitted')
+  .action(async (instance: string, opts: RdpOptions) => rdp(loadConfig(), instance, opts));
 
 program.command('pull <instance> <file> [local]').description('Copy a file from a server (instance ID or alias from the config) to this machine through OSS, free of the Cloud Assistant output limit; local defaults to the current directory, and an existing local file is never overwritten')
   .action(async (instance: string, file: string, local = '.') => reportSaved(await pull(loadConfig(), instance, file, local)));

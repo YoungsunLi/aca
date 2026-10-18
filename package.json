@@ -1,7 +1,7 @@
 {
   "name": "@ninesols/aca-cli",
   "version": "0.6.0",
-  "description": "通过阿里云云助手在 Windows ECS 上自动发布 IIS 站点和 Windows 服务，也能回退、执行 PowerShell、检查和更换 SSL 证书，附带 Agent Skill 供 Claude Code、Codex 等 AI Agent 调用",
+  "description": "通过阿里云云助手在 Windows ECS 上自动发布 IIS 站点和 Windows 服务，也能回退、执行 PowerShell、打开远程桌面、检查和更换 SSL 证书，附带 Agent Skill 供 Claude Code、Codex 等 AI Agent 调用",
   "keywords": [
     "agent-skills",
     "ai-agents",
@@ -14,6 +14,8 @@
     "ecs",
     "iis",
     "powershell",
+    "rdp",
+    "remote-desktop",
     "ssl-certificates",
     "windows-server"
   ],
@@ -33,7 +35,8 @@
     "access": "public"
   },
   "scripts": {
-    "prepare": "tsc"
+    "prepare": "tsc",
+    "test": "tsc && node --test tests/*.test.mjs"
   },
   "engines": {
     "node": ">=22.12"
@@ -46,16 +49,19 @@
     "@alicloud/nlb20220430": "^4.1.3",
     "@alicloud/openapi-client": "^0.4.15",
     "@alicloud/slb20140515": "^2.0.12",
+    "@darabonba/typescript": "^1.0.5",
     "ali-oss": "^6.23.0",
     "archiver": "^8.0.0",
     "commander": "^15.0.0",
-    "node-forge": "^1.4.0"
+    "node-forge": "^1.4.0",
+    "ws": "^8.22.0"
   },
   "devDependencies": {
     "@types/ali-oss": "^6.23.3",
     "@types/archiver": "^8.0.0",
     "@types/node": "^26.4.1",
     "@types/node-forge": "^1.3.14",
+    "@types/ws": "^8.18.2",
     "typescript": "^7.0.2"
   }
 }
