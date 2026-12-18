@@ -170,7 +170,7 @@ aca reboot web1 web2                            # 重启 web1，站点和服务�
 **发布和回退**
 
 ```sh
-aca deploy "Default Web Site" --check           # 只预检查，列出要覆盖和新增的文件，不停站
+aca deploy "Default Web Site" --check -m "release-2026-09"  # 只预检查，列出要覆盖和新增的文件，不停站
 aca deploy "Default Web Site" -m "release-2026-09"  # 发配置里 publish 字段的目录；-m 写进发布记录
 aca deploy "Default Web Site" ./MyApp.zip -m "release-2026-09"  # 发别的目录或 zip，不用 publish 字段
 aca deploy "Default Web Site" --from-stage -m "release-2026-09"  # 直接发预发布站最近一次发布的那个包

@@ -170,7 +170,7 @@ aca reboot web1 web2                            # restart web1, then web2 once w
 **Deploy and roll back**
 
 ```sh
-aca deploy "Default Web Site" --check           # pre-check only: list the files to overwrite and add, the site keeps running
+aca deploy "Default Web Site" --check -m "release-2026-09"  # pre-check only: list the files to overwrite and add, the site keeps running
 aca deploy "Default Web Site" -m "release-2026-09"  # deploy the directory in the publish field of the config; -m goes into the deploy log
 aca deploy "Default Web Site" ./MyApp.zip -m "release-2026-09"  # deploy another directory or zip, ignoring the publish field
 aca deploy "Default Web Site" --from-stage -m "release-2026-09"  # deploy the package the staging site last deployed
