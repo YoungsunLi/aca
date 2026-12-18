@@ -109,7 +109,7 @@ IIS 里挂在站点下的应用程序（IIS 管理器里"添加应用程序"建�
 
 | 产品 | 权限 |
 | --- | --- |
-| ECS | `ecs:DescribeInstances`、`ecs:DescribeCloudAssistantStatus`（没有它 `aca instances` 看不到云助手客户端的状态）、`ecs:RunCommand`、`ecs:DescribeInvocationResults`、`ecs:StartTerminalSession`（`aca rdp`） |
+| ECS | `ecs:DescribeInstances`、`ecs:DescribeCloudAssistantStatus`（没有它就无法用 `aca rdp`，用 `aca instances` 也看不到云助手客户端的状态）、`ecs:RunCommand`、`ecs:DescribeInvocationResults`、`ecs:StartTerminalSession`（`aca rdp`） |
 | OSS | `oss:PutObject`、`oss:GetObject`、`oss:ListObjects`、`oss:GetBucketPolicyStatus`、`oss:DeleteObject`；bucket 开了版本控制时，`run -o`、`pull`、`push`、`logs`、`events`、`diff` 和 `certs replace` 删 OSS 上中转的文件要 `oss:DeleteObjectVersion` |
 | CLB | 站点配了 `clb` 时要：`slb:DescribeLoadBalancerListeners`、`slb:DescribeHealthStatus`；配的是实例 ID 时另要 `slb:DescribeLoadBalancerAttribute`、`slb:SetBackendServers`，是虚拟服务器组 ID 时另要 `slb:DescribeVServerGroupAttribute`、`slb:SetVServerGroupAttribute`、`slb:DescribeRules` |
 | ALB | 站点配了 `alb` 时要：`alb:ListServerGroupServers`、`alb:UpdateServerGroupServersAttribute`、`alb:ListServerGroups`、`alb:ListListeners`、`alb:GetListenerHealthStatus` |
@@ -210,7 +210,7 @@ aca 以 SYSTEM 身份在服务器上执行 PowerShell，脚本以非 0 退出（
 
 Windows 上 aca 默认启动 mstsc，关掉窗口即结束；macOS、Linux 或加 `--no-launch` 时只建隧道并打印本机地址，用 RDP 客户端连接，按 Ctrl+C 结束。
 
-- **前提**：账号已开通[会话管理](https://help.aliyun.com/zh/ecs/user-guide/connect-to-an-instance-by-using-session-manager-2/)，RAM 有 `ecs:StartTerminalSession`，服务器上开着远程桌面（监听 3389 端口），云助手客户端支持会话管理（Windows 2.1.3.256 及以上）。
+- **前提**：账号已开通[会话管理](https://help.aliyun.com/zh/ecs/user-guide/connect-to-an-instance-by-using-session-manager-2/)，RAM 有 `ecs:DescribeCloudAssistantStatus` 和 `ecs:StartTerminalSession`，服务器上开着远程桌面（监听 3389 端口），云助手客户端支持会话管理（Windows 2.1.3.256 及以上）。
 - **单条会话带宽上限 200 kbit/s（约 25 KB/s）**：传文件用 `aca push`、`aca pull`，不走远程桌面。
 - **凭据由 RDP 客户端管理**：用服务器上的 Windows 账号登录；mstsc 保存的凭据按服务器区分，aca 不保存也不传递密码。
 
