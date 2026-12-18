@@ -83,9 +83,17 @@ function Start-AcaTarget($web, $name) {
   if (-not $web.AppPath) { try { Start-Website -Name $name } catch { $errs += "failed to start site: $($_.Exception.Message)" } }
   $errs -join '; '
 }
-# 有的站首页本来就是 500（如只有 API 的站），发布前后一样就不算这次发布弄坏的
-function Test-AcaHealthBroken($web, $health, $before) {
-  if ($web) { ($health -eq 'unreachable' -or $health -match '^5\d\d$') -and $health -ne $before } else { $health -ne $before }
+# 备机上的服务常常是刻意停着的，发布和回退后都不启动
+function Get-AcaInitialState($web, $name) {
+  $before = Get-AcaHealth $web $name 1
+  $before, ($web -or (Test-AcaServiceRunning $before $name))
+}
+# 有的站点首页本来就返回 500（如只有 API 的站点），前后一样就不算这次操作弄坏的
+function Get-AcaHealthChange($web, $name, $before, $tries) {
+  $after = Get-AcaHealth $web $name $tries
+  $label = if ($web) { 'home' } else { 'service' }
+  $broken = $after -ne $before -and (-not $web -or $after -eq 'unreachable' -or $after -match '^5\d\d$')
+  "$label $after (before: $before)", $broken
 }
 # 部署的文件本身不带版本号，<base>.aca-log.txt 是"当前是哪个版本"的唯一记录
 function Add-AcaLog($base, $text) {
