@@ -116,8 +116,10 @@ export class Ecs {
     const id = instanceId(this.#aliases, instance);
     const { body } = await this.#client.startTerminalSessionWithOptions(new $Ecs.StartTerminalSessionRequest({
       regionId: this.#region, instanceId: [id], portNumber: port,
-    }), new RuntimeOptions({ connectTimeout: 5000, readTimeout: 15_000 })).catch((e: Error) => {
-      throw new Error(`Could not start a Session Manager session on ${instance} (${id}): ${e.message}`, { cause: e });
+    }), new RuntimeOptions({ connectTimeout: 5000, readTimeout: 15_000 })).catch((e: Error & { code?: string }) => {
+      const hint = e.code === 'InvalidOperation.SecurityGroupRuleDenied'
+        ? '\nCheck that Session Manager is enabled for this account before changing any security group rules.' : '';
+      throw new Error(`Could not start a Session Manager session on ${instance} (${id}): ${e.message}${hint}`, { cause: e });
     });
     if (!body?.webSocketUrl) throw new Error(`StartTerminalSession returned no WebSocket URL for ${instance} (${id})`);
     return body.webSocketUrl;

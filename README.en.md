@@ -109,7 +109,7 @@ Credentials are resolved by the Alibaba Cloud SDK's [default credential chain](h
 
 | Product | Permissions |
 | --- | --- |
-| ECS | `ecs:DescribeInstances`, `ecs:DescribeCloudAssistantStatus` (without it `aca instances` can't show the state of the Cloud Assistant client), `ecs:RunCommand`, `ecs:DescribeInvocationResults`, `ecs:StartTerminalSession` (`aca rdp`) |
+| ECS | `ecs:DescribeInstances`, `ecs:DescribeCloudAssistantStatus` (required by `aca rdp`; without it, `aca instances` can't show the Cloud Assistant client's status), `ecs:RunCommand`, `ecs:DescribeInvocationResults`, `ecs:StartTerminalSession` (`aca rdp`) |
 | OSS | `oss:PutObject`, `oss:GetObject`, `oss:ListObjects`, `oss:GetBucketPolicyStatus`, `oss:DeleteObject`; on a versioned bucket, `run -o`, `pull`, `push`, `logs`, `events`, `diff` and `certs replace` need `oss:DeleteObjectVersion` to delete the files they pass through OSS |
 | CLB | For sites with `clb`: `slb:DescribeLoadBalancerListeners`, `slb:DescribeHealthStatus`; plus `slb:DescribeLoadBalancerAttribute`, `slb:SetBackendServers` for an instance ID, or `slb:DescribeVServerGroupAttribute`, `slb:SetVServerGroupAttribute`, `slb:DescribeRules` for a vServer group ID |
 | ALB | For sites with `alb`: `alb:ListServerGroupServers`, `alb:UpdateServerGroupServersAttribute`, `alb:ListServerGroups`, `alb:ListListeners`, `alb:GetListenerHealthStatus` |
@@ -210,7 +210,7 @@ aca runs PowerShell on the server as SYSTEM; if the script exits non-zero (an un
 
 On Windows, aca starts mstsc by default; closing its window ends the session. On macOS, Linux, or with `--no-launch`, aca only opens the tunnel and prints a local address for an RDP client; press Ctrl+C to end it.
 
-- **Requirements**: [Session Manager](https://www.alibabacloud.com/help/en/ecs/user-guide/connect-to-an-instance-by-using-session-manager-2/) enabled for the account, `ecs:StartTerminalSession` in RAM, Remote Desktop enabled on the server (listening on port 3389), and a Cloud Assistant client that supports Session Manager (Windows 2.1.3.256 or later).
+- **Requirements**: [Session Manager](https://www.alibabacloud.com/help/en/ecs/user-guide/connect-to-an-instance-by-using-session-manager-2/) enabled for the account, both `ecs:DescribeCloudAssistantStatus` and `ecs:StartTerminalSession` in RAM, Remote Desktop enabled on the server (listening on port 3389), and a Cloud Assistant client that supports Session Manager (Windows 2.1.3.256 or later).
 - **A session is capped at 200 kbit/s (about 25 KB/s)**: move files with `aca push` and `aca pull`, not through the remote desktop.
 - **The RDP client manages credentials**: sign in with a Windows account on the server; credentials saved by mstsc are separate for each server. aca neither stores nor passes the password.
 
