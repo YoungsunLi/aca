@@ -47,10 +47,15 @@ export function preparePowerShell(script: string, hint = ''): PowerShellCommand 
 }
 
 /** 只读、互不影响的操作几台服务器同时跑，一台台来的话时间要相加 */
-export async function inParallel<T>(cfg: Config, instances: string[], run: (instance: string) => Promise<T>): Promise<T[]> {
+export async function inParallel<T>(cfg: Config, instances: string[], run: (instance: string) => Promise<T>, limit = instances.length): Promise<T[]> {
   // SDK 的默认凭证链第一次取凭证时被并发调用，会有调用拿到链上还没试通的那一环而报错；先取一次把链定下来
   await cfg.credential.getCredential();
-  return Promise.all(instances.map(run));
+  const pending = instances.entries();
+  const results: T[] = [];
+  await Promise.all(Array.from({ length: Math.min(limit, instances.length) }, async () => {
+    for (const [i, instance] of pending) results[i] = await run(instance);
+  }));
+  return results;
 }
 
 export class Ecs {
