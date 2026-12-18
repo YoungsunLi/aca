@@ -9,9 +9,14 @@ import type { Config } from './config.ts';
 import type { RunResult } from './ecs.ts';
 
 // 每次都向凭证链要：STS 类凭证会过期，链会在快过期时换新的
-async function options({ region, oss, credential }: Config) {
+async function options({ region, oss, credential }: Config, internal = false) {
   const { accessKeyId, accessKeySecret, securityToken } = await credential.getCredential();
-  return { region: `oss-${region}`, bucket: oss.bucket, accessKeyId: accessKeyId!, accessKeySecret: accessKeySecret!, stsToken: securityToken, secure: true };
+  // SDK 优先用 endpoint，即使开了 internal；给服务器签 URL 时不能传公网域名
+  const endpoint = !internal && oss.cname ? `https://${oss.cname}` : undefined;
+  return {
+    region: `oss-${region}`, bucket: oss.bucket, secure: true, authorizationV4: true, internal, endpoint, cname: !!endpoint,
+    accessKeyId: accessKeyId!, accessKeySecret: accessKeySecret!, stsToken: securityToken,
+  };
 }
 
 const versionOf = (res: OSS.NormalSuccessResponse): string | undefined => (res.headers as Record<string, string>)['x-oss-version-id'];
@@ -45,7 +50,9 @@ export async function exists(cfg: Config, objectName: string): Promise<boolean> 
  * 对象不存在时，过了权限这一关才轮得到 404
  */
 export async function readableWithoutCredentials(cfg: Config, objectName: string): Promise<boolean> {
-  const url = new OSS(await options(cfg)).generateObjectUrl(objectName);
+  // generateObjectUrl 不看 cname，不给 baseUrl 就会在自定义域名前再拼上 bucket 名
+  const opts = await options(cfg);
+  const url = new OSS(opts).generateObjectUrl(objectName, opts.endpoint);
   // 只取 1 个字节：试的可能是已经存在的包
   const res = await fetch(url, { headers: { Range: 'bytes=0-0' } })
     // fetch 连不上时只报一句 fetch failed，原因在 cause 里
@@ -78,7 +85,11 @@ export async function remove(cfg: Config, objectName: string, versionId: string 
 
 // 内网签名 URL：ECS 与 bucket 同地域时走内网，免流量费且更快
 export async function signForEcs(cfg: Config, objectName: string, expires: number, method: 'GET' | 'PUT' = 'GET'): Promise<string> {
-  return new OSS({ ...await options(cfg), internal: true }).signatureUrl(objectName, { expires, method });
+  const opts = await options(cfg, true);
+  // SDK 能签出超过 OSS 上限的 URL，不能等脚本执行完上传输出时才发现
+  const max = opts.stsToken ? 43_200 : 604_800;
+  if (expires > max) throw new Error(`OSS V4 signed URLs for these credentials allow at most ${max} seconds; shorten --timeout with --output`);
+  return new OSS(opts).signatureUrlV4(method, expires, undefined, objectName);
 }
 
 export type OssVars = { URL: string; KEY: string; IV: string };
@@ -98,9 +109,10 @@ export async function viaOss<T>(
   const key = randomBytes(32);
   const iv = randomBytes(16);
   const objectName = `${cfg.oss.prefix ?? ''}${kind}/${randomBytes(8).toString('hex')}.enc`;
+  const url = await signForEcs(cfg, objectName, expires, 'PUT');
   let versionId: string | undefined;
   try {
-    const result = await run({ URL: await signForEcs(cfg, objectName, expires, 'PUT'), KEY: key.toString('base64'), IV: iv.toString('base64') });
+    const result = await run({ URL: url, KEY: key.toString('base64'), IV: iv.toString('base64') });
     try {
       // aca run -o 在 finally 里上传，脚本失败时失败前的输出也在
       if (result.status !== 'Success' && !await exists(cfg, objectName)) return { result };
@@ -170,7 +182,8 @@ export async function list(cfg: Config, prefix: string): Promise<{ name: string;
   const objects = [];
   let marker: string | undefined;
   do {
-    const r = await oss.list({ prefix, marker, 'max-keys': 1000 }, {});
+    // marker 为 undefined 时 SDK 发出 marker=，却不把它算进 V4 签名
+    const r = await oss.list({ prefix, ...(marker && { marker }), 'max-keys': 1000 }, {});
     const now = time((r.res.headers as Record<string, string>).date, 'response date');
     for (const o of r.objects ?? []) objects.push({ name: o.name, age: now - time(o.lastModified, `last-modified time for ${o.name}`) });
     marker = r.isTruncated ? r.nextMarker : undefined;
