@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import type { Config } from './config.ts';
-import { Ecs, records, type RunResult } from './ecs.ts';
+import { Ecs, inParallel, preparePowerShell, records, type RunResult } from './ecs.ts';
 import { targetLease } from './lease.ts';
 import { uploadEncrypted } from './oss.ts';
 import { renderScript } from './ps.ts';
@@ -18,14 +18,19 @@ const ROW = /^(.+?)\t(\S+)\t(?:([0-9A-F]{40})\t(\S+)\t(-?\d+)\t(.*?)\t(True|Fals
 const certInstances = (cfg: Config) => [...new Set(Object.values(cfg.sites).flatMap((s) => s.instances))];
 
 export async function checkCerts(cfg: Config): Promise<{ checks: CertCheck[]; failures: string[] }> {
-  const ecs = new Ecs(cfg);
+  const instances = certInstances(cfg);
   const checks: CertCheck[] = [];
   const failures: string[] = [];
-  // 逐台查而不并发：SDK 默认凭证链首次取凭证时并发调用，会有调用拿到链上还没试通的那一环而报错
-  for (const instance of certInstances(cfg)) {
-    const r = await ecs.runPowerShell(instance, renderScript('certs', {}, ['tls', 'certcommon']), 300);
-    if (r.status !== 'Success') {
-      failures.push(`${instance}: ${r.output.trim() || r.error}`);
+  if (!instances.length) return { checks, failures };
+
+  const ecs = new Ecs(cfg);
+  const script = preparePowerShell(renderScript('certs', {}, ['tls', 'certcommon']));
+  // 一次向所有服务器发 RunCommand 容易触发同地域的 API 限流
+  const results = await inParallel(cfg, instances, (instance) => ecs.runPowerShell(instance, script, 300).catch((e: Error) => e), 4);
+  for (const [i, r] of results.entries()) {
+    const instance = instances[i];
+    if (r instanceof Error || r.status !== 'Success') {
+      failures.push(`${instance}: ${r instanceof Error ? r.message : r.output.trim() || r.error}`);
       continue;
     }
     if (r.dropped) failures.push(`${instance}: Cloud Assistant truncated the output by ${r.dropped} bytes, some bindings are missing`);
