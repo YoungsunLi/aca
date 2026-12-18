@@ -34,6 +34,18 @@ trap { 'ERROR: ' + $_.Exception.Message; exit 1 }
 const COMMAND_NAME = ['aca', ...process.argv.slice(2).map((a) => (/\s/.test(a) ? `"${a}"` : a))]
   .join(' ').replace(/[\uD800-\uDFFF]/g, '').replace(/\s+/g, ' ').slice(0, 128);
 
+const MAX_COMMAND_BYTES = 24 * 1024;
+export type PowerShellCommand = { commandContent: string };
+
+/** 发布和回退在摘流量前就要知道命令发不发得出去，发时用同一份编码结果。 */
+export function preparePowerShell(script: string, hint = ''): PowerShellCommand {
+  const commandContent = Buffer.from(PS_PREAMBLE + script).toString('base64');
+  if (commandContent.length > MAX_COMMAND_BYTES) {
+    throw new Error(`PowerShell command is ${commandContent.length} bytes after Base64 encoding; Cloud Assistant RunCommand allows at most ${MAX_COMMAND_BYTES} bytes${hint}`);
+  }
+  return { commandContent };
+}
+
 /** 只读、互不影响的操作几台服务器同时跑，一台台来的话时间要相加 */
 export async function inParallel<T>(cfg: Config, instances: string[], run: (instance: string) => Promise<T>): Promise<T[]> {
   // SDK 的默认凭证链第一次取凭证时被并发调用，会有调用拿到链上还没试通的那一环而报错；先取一次把链定下来
@@ -116,7 +128,8 @@ export class Ecs {
    * 发命令前查一遍租约；凭证先取到手再交给这一次的客户端，SDK 就不会在查完之后又去刷一次：
    * 刷新要走网络、超时管不到它，命令就可能在别人接手租约之后才发出去
    */
-  async runPowerShell(instance: string, script: string, timeoutSec: number): Promise<RunResult> {
+  async runPowerShell(instance: string, script: string | PowerShellCommand, timeoutSec: number): Promise<RunResult> {
+    const { commandContent } = typeof script === 'string' ? preparePowerShell(script) : script;
     const { accessKeyId, accessKeySecret, securityToken } = await this.#credential.getCredential();
     this.#held?.check();
     const client = new $Ecs.default(new $OpenApi.Config({ accessKeyId, accessKeySecret, securityToken, endpoint: `ecs.${this.#region}.aliyuncs.com` }));
@@ -125,7 +138,7 @@ export class Ecs {
       name: COMMAND_NAME,
       type: 'RunPowerShellScript',
       contentEncoding: 'Base64',
-      commandContent: Buffer.from(PS_PREAMBLE + script).toString('base64'),
+      commandContent,
       instanceId: [instanceId(this.#aliases, instance)],
       timeout: timeoutSec,
       // 默认超时只杀 powershell，脚本启动的进程会接着跑

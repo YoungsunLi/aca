@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ZipArchive } from 'archiver';
 import { type Config, getSite, getTarget, targetVars } from './config.ts';
-import { Ecs, inParallel, type RunResult } from './ecs.ts';
+import { Ecs, inParallel, preparePowerShell, type RunResult } from './ecs.ts';
 import { lbOf, outOfLb } from './lb.ts';
 import { targetLease } from './lease.ts';
 import { exists, policyIsPublic, readableWithoutCredentials, signForEcs, upload } from './oss.ts';
@@ -57,15 +57,23 @@ export async function* deploy(cfg: Config, name: string, path: string | undefine
     if (fromStage && await readableWithoutCredentials(cfg, object)) throw new Error(`Package ${pkg.id} (oss://${cfg.oss.bucket}/${object}) can be read without credentials; make it private first`);
 
     const timeout = 1800;
-    const vars = { ...targetVars(name, target), WORK: `aca-${deployId}-${randomBytes(4).toString('hex')}`, DEPLOY_ID: deployId, SHA256: pkg.sha256, FORCE: String(force) };
-    // 先查完每台服务器再动手：发到一半才发现后面的服务器过不了预检查，负载均衡后面就是新旧两个版本。
+    const vars = {
+      ...targetVars(name, target), WORK: `aca-${deployId}-${randomBytes(4).toString('hex')}`,
+      DEPLOY_ID: deployId, SHA256: pkg.sha256, FORCE: String(force), CHECK_ONLY: String(check),
+    };
+    const libs = targetLibs(cfg, name);
+    // --check 不执行发布脚本，但只有这条命令带 -m，说明太长也要在预检查时拦下
+    const command = preparePowerShell(
+      renderScript('deploy', { ...vars, PACKAGE: pkg.id, MESSAGE: message, KEEP: String(keep) }, [...libs, 'inspect', 'release', 'tls']),
+      message ? '; shorten -m' : '',
+    );
     // 下载解压和预检查的几步各自一条命令，合在一起超出 RunCommand 的 24 KB；签名 URL 和 exclude 长度不定，只有下载那条带它们
     const scripts = [
       renderScript('fetch', { ...vars, URL: await signForEcs(cfg, object, timeout), EXCLUDE: exclude.join('\n') }, ['target', 'inspect']),
-      renderScript('check', { ...vars, CHECK_ONLY: String(check) }, [...targetLibs(cfg, name), 'inspect', 'tls', 'after']),
-      renderScript('analyze', { ...vars, OVERWRITE_CONFIG: String(overwriteConfig) }, [...targetLibs(cfg, name), 'config']),
-      renderScript('refs', { ...vars, CHECK_ONLY: String(check) }, [...targetLibs(cfg, name), 'after']),
-    ];
+      renderScript('check', vars, [...libs, 'inspect', 'tls', 'after']),
+      renderScript('analyze', { ...vars, OVERWRITE_CONFIG: String(overwriteConfig) }, [...libs, 'config']),
+      renderScript('refs', vars, [...libs, 'after']),
+    ].map((script) => preparePowerShell(script));
     const checks = await inParallel(cfg, instances, async (instance): Promise<[string, RunResult]> => {
       let r = await ecs.runPowerShell(instance, scripts[0], timeout);
       for (const script of scripts.slice(1)) {
@@ -79,10 +87,9 @@ export async function* deploy(cfg: Config, name: string, path: string | undefine
     if (check) return;
     const failed = checks.filter(([, r]) => r.status !== 'Success').map(([instance]) => instance);
     if (failed.length) throw new Error(`Pre-check failed on ${failed.join(', ')}; no server was deployed`);
-    const script = renderScript('deploy', { ...vars, PACKAGE: pkg.id, MESSAGE: message, KEEP: String(keep) }, [...targetLibs(cfg, name), 'inspect', 'release', 'tls']);
     for (const [i, instance] of instances.entries()) {
       held?.check();
-      const r = yield* outOfLb(lb, instance, () => ecs.runPowerShell(instance, script, timeout));
+      const r = yield* outOfLb(lb, instance, () => ecs.runPowerShell(instance, command, timeout));
       if (r.status !== 'Success') throw new Error(`${instance}: deploy failed, ${instances.length - i - 1} remaining server(s) not processed`);
     }
   } finally {
