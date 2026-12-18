@@ -10,7 +10,6 @@ $force = '__FORCE__' -eq 'true'
 $web = if ($dir) { $null } else { Get-AcaSite $name }
 $root = if ($dir) { Get-AcaServiceRoot $name $dir } else { Get-AcaRoot $web }
 $base = Get-AcaBase $web $root
-$label = if ($web) { 'home' } else { 'service' }
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $work = Join-Path $env:TEMP '__WORK__'
 $new = Join-Path $work 'new'
@@ -39,10 +38,7 @@ try {
   $last = @(Get-AcaBackups $base)[-1]
   $hashes = if ($last) { (Read-AcaManifest $last.FullName).Excluded } else { @{} }
   foreach ($f in @($all | Where-Object { Test-AcaExcluded $_.FullName.Substring($new.Length + 1) $exclude })) { $hashes[$f.FullName.Substring($new.Length + 1)] = Get-AcaFileHash $f.FullName }
-  # 发布前的状态留着对照：发布后坏了才知道是这次包的问题还是本来就坏
-  $before = Get-AcaHealth $web $name 1
-  # 发布前就停着的服务，发布后也不启动：备机上的服务常常是刻意停着的
-  $wasRunning = $web -or (Test-AcaServiceRunning $before $name)
+  $before, $wasRunning = Get-AcaInitialState $web $name
 
   try {
     Stop-AcaTarget $web $name
@@ -71,9 +67,8 @@ try {
     Add-AcaLog $base "deploy $deployId files overwritten but start failed | $startErr | $message"
     throw "Files overwritten, but $startErr"
   }
-  $after = Get-AcaHealth $web $name 3
-  $healthText = "$label $after (before: $before)"
-  if (Test-AcaHealthBroken $web $after $before) {
+  $healthText, $broken = Get-AcaHealthChange $web $name $before 3
+  if ($broken) {
     Add-AcaLog $base "deploy $deployId files overwritten, but $healthText | $message"
     throw "Files overwritten, but $healthText; if this deploy broke it, undo it with aca rollback"
   }

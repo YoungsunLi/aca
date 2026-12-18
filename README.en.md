@@ -227,7 +227,7 @@ aca first downloads, extracts and pre-checks on every server at the same time; o
 
 - **Deploys are incremental**: whatever is in the package gets overwritten (except `exclude`), and files removed from the package are not deleted from the server.
 - **aca starts the site and its app pool after a deploy**, even if they had been stopped by hand; if a service was stopped before the deploy, aca doesn't start it, since on a standby server a service is often stopped on purpose.
-- **The check after starting**: aca requests a site's home page on the server itself, and a 5xx or no connection that differs from before the deploy fails that server; a home page that redirects to another site only shows the redirect's status code, which says nothing about whether the application started. A service that isn't back in the state it was in before the deploy fails too.
+- **The check after starting**: aca requests the site's home page on the server itself. If the page returns a 5xx or is unreachable and the result differs from before the deploy or rollback, aca reports an error and stops before the next server. A redirect to another site only shows the redirect's status code, which says nothing about whether the application started. A service that isn't back in the state it was in before the deploy fails too.
 
 #### Pre-check
 
