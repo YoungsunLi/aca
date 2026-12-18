@@ -20,8 +20,11 @@ function fixture(t) {
   };
   t.mock.method(globalThis, 'fetch', async () => new Response('', { status: 403, headers: { 'x-oss-ec': '0003-00000001' } }));
   t.mock.method(OSS.prototype, 'request', async () => ({ res: { data: Buffer.from('<IsPublic>false</IsPublic>') } }));
-  t.mock.method(OSS.prototype, 'put', async () => ({ res: { headers: {} } }));
-  t.mock.method(OSS.prototype, 'list', async () => ({ res: { headers: { date: new Date().toUTCString() } } }));
+  const put = t.mock.method(OSS.prototype, 'put', async () => ({ res: { headers: {} } }));
+  t.mock.method(OSS.prototype, 'list', async () => {
+    const date = new Date().toUTCString();
+    return { res: { headers: { date } }, objects: [{ name: put.mock.calls.at(-1).arguments[0], lastModified: date }] };
+  });
   t.mock.method(OSS.prototype, 'delete', async () => {});
   t.mock.method(Lb.prototype, 'check', async () => new Map([['i-test', 100]]));
   const takeOut = t.mock.method(Lb.prototype, 'takeOut', async () => {});

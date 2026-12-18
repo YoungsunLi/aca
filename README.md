@@ -121,7 +121,7 @@ IIS 里挂在站点下的应用程序（IIS 管理器里"添加应用程序"建�
 
 ## 约束
 
-- **服务器和 OSS bucket 在同一地域**，发布包走 OSS 内网下载。
+- **服务器和 OSS bucket 在同一地域**，服务器走 OSS 内网。本机不能使用默认公网域名时，把 `oss.cname` 设为[绑定到 bucket 的自定义域名](https://help.aliyun.com/zh/oss/user-guide/map-custom-domain-names-5)，如 `files.example.com`。域名要支持 HTTPS，直连 OSS，不经 CDN 缓存，否则 aca 可能读到过期的租约。
 - **服务器需装有 2.0.0.612 或更新的[云助手客户端](https://help.aliyun.com/zh/ecs/user-guide/install-the-cloud-assistant-agent#775c8cd747xcj)**（2017 年 12 月以来用公共镜像创建的服务器已预装，客户端会自己升级），更早的版本会中止 aca 的命令。
 - **系统区域不是英语（美国）的服务器上，输出里 GBK 以外的字符（如 ä、emoji）会变成问号**，中文不受影响。
 - **Server 2019 及更早的系统上，`aca events` 列不出 .NET 应用记在 .NET Runtime 来源下的日志**，崩溃那条除外。

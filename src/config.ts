@@ -41,7 +41,7 @@ export type Service = Deployable & {
 export type Target = (Site & { kind: 'site' }) | (Service & { kind: 'service' });
 export type Config = {
   region: string;
-  oss: { bucket: string; prefix?: string };
+  oss: { bucket: string; prefix?: string; cname?: string };
   /** 实例别名 → 实例 ID，让 sites 里能写 web1 这种可读名字 */
   instances: Record<string, string>;
   /** key 是 IIS 站点名，站点下的应用写成 站点/路径 */
@@ -61,6 +61,11 @@ export function loadConfig(): Config {
   if (!region || !oss?.bucket) throw new Error(`${file}: region and oss.bucket are required`);
   // 兼容控制台里 oss://bucket/ 的写法
   oss.bucket = oss.bucket.replace(/^oss:\/\/|\/$/g, '');
+  const { cname } = oss;
+  const domain = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/i;
+  if (cname !== undefined && (typeof cname !== 'string' || cname.length > 253 || !domain.test(cname))) {
+    throw new Error(`${file}: oss.cname must be a domain name like files.example.com, without a protocol or path`);
+  }
   // OSS 对象名没有前导斜杠，SDK 写的时候会去掉、列举的时候不会，两边对不上租约就形同虚设
   if (oss.prefix) oss.prefix = oss.prefix.replace(/^\/+/, '');
   for (const [name, site] of Object.entries<Site>(sites)) {

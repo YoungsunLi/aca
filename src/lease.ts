@@ -65,10 +65,11 @@ const release = async (held: Lease[]) => { for (const l of held) await l.release
 
 async function acquire(cfg: Config, scope: string, what: string, shared: boolean): Promise<Lease> {
   const prefix = `${cfg.oss.prefix ?? ''}lease/${cfg.region}/${scope}/`;
-  const key = prefix + randomBytes(8).toString('hex');
   const me: Holder = { by: userInfo().username, host: hostname(), what, since: new Date().toISOString(), held: false, shared };
   const started = stamp();
   for (;;) {
+    // 每次重试换一个名字，才能认出缓存里上次的列表
+    const key = prefix + randomBytes(8).toString('hex');
     // 自己那条从这一刻起在别人眼里开始变旧
     const claimedAt = stamp();
     let other: Holder | undefined;
@@ -101,8 +102,10 @@ async function acquire(cfg: Config, scope: string, what: string, shared: boolean
 // 写下自己那条，列一遍，只有自己一条还活着才算拿到：并发的两个都会看到对方、都退回去，
 // 所以不靠两台机器的时钟对齐，也不靠 x-oss-forbid-overwrite（bucket 开了版本控制它就失效）
 async function liveOther(cfg: Config, prefix: string, key: string, shared: boolean): Promise<Holder | undefined> {
+  const objects = await list(cfg, prefix);
+  if (!objects.some((o) => o.name === key)) throw new Error(`OSS listing for ${prefix} is missing the lease just written; make sure requests go directly to OSS without caching`);
   const live: string[] = [];
-  for (const o of await list(cfg, prefix)) {
+  for (const o of objects) {
     if (o.name === key) continue;
     if (o.age < TTL) live.push(o.name);
     else if (o.age > STALE) await remove(cfg, o.name, undefined);

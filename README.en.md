@@ -121,7 +121,7 @@ Credentials are resolved by the Alibaba Cloud SDK's [default credential chain](h
 
 ## Constraints
 
-- **The servers and the OSS bucket are in the same region**; packages are downloaded over the OSS internal network.
+- **The servers and the OSS bucket must be in the same region**. Servers use the OSS internal network. If this machine can't use the default public endpoint, set `oss.cname` to a [custom domain bound to the bucket](https://www.alibabacloud.com/help/en/oss/user-guide/access-buckets-via-custom-domain-names), e.g. `files.example.com`. It must connect directly to OSS over HTTPS, without a CDN that could serve stale leases.
 - **Servers need the [Cloud Assistant client](https://www.alibabacloud.com/help/en/ecs/user-guide/install-the-cloud-assistant-agent#775c8cd747xcj) 2.0.0.612 or later** (preinstalled on servers created from public images since December 2017, and it updates itself); earlier versions abort aca's commands.
 - **On servers whose system locale is not English (United States), characters outside GBK (e.g. ä, emoji) in the output turn into question marks**; Chinese is not affected.
 - **On Server 2019 and earlier, `aca events` can't list the logs a .NET application writes under the .NET Runtime source**, except the one for a crash.
