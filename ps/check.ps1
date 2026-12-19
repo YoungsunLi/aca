@@ -106,12 +106,9 @@ try {
   $root = if ($dir) { Get-AcaServiceRoot $name $dir } else { Get-AcaRoot $web }
   $base = Get-AcaBase $web $root
   $label = if ($web) { 'home' } else { 'service' }
-  # 包里文件名的 [ ] 会被当通配符，按路径操作的命令都用 -LiteralPath
-  $all = @(Get-ChildItem -LiteralPath $new -Recurse -File)
-  # 全量构建的包会带上 exclude 里的文件，不能覆盖
-  $files = @($all | Where-Object { -not (Test-AcaExcluded $_.FullName.Substring($new.Length + 1) $exclude) })
-  if ($files.Count -lt $all.Count) { "Excluded $($all.Count - $files.Count) files ($($exclude -join ', '))" }
-  $excluded = @($all | ForEach-Object { $_.FullName.Substring($new.Length + 1) } | Where-Object { Test-AcaExcluded $_ $exclude })
+  $changes = Get-AcaChanges $root $new $exclude
+  $excluded = $changes.Excluded
+  if ($excluded) { "Excluded $($excluded.Count) files ($($exclude -join ', '))" }
   # 构建新加在 exclude 路径下的文件不会发出去，服务器上就一直没有；服务器上没有环境配置由 analyze 提示
   $hidden = @($excluded | Where-Object { -not (Test-AcaEnvConfig $web $_) -and -not (Test-Path -LiteralPath (Join-Path $root $_)) })
   if ($hidden) { "NOTE: new files under excluded paths are not deployed: $(($hidden | Select-Object -First 20) -join ', ')" }
@@ -120,30 +117,30 @@ try {
   $was = if ($last) { (Read-AcaManifest $last.FullName).Excluded } else { @{} }
   $changed = @($excluded | Where-Object { $was[$_] -and $was[$_] -ne (Get-AcaFileHash (Join-Path $new $_)) })
   if ($changed) { "NOTE: excluded files changed in the package since the last deploy, the server's copies may need the same change: $(($changed | Select-Object -First 20) -join ', ')" }
-  if (-not $files) { throw 'Package is empty' }
-  $rels = @($files | ForEach-Object { $_.FullName.Substring($new.Length + 1) })
+  if (-not $changes.Newest) { throw 'Package is empty' }
+  $added = $changes.Added
+  $rels = $changes.Overwrite + $added
   $src = @($rels | Where-Object { $_ -match '^(\.git|\.vs|obj|node_modules)\\|\.(csproj|sln|cs)$' })
   if ($src) { throw "Package looks like a source directory, not publish output, e.g. $($src[0..2] -join ', ')" }
   if ($rels -contains 'aca-manifest.txt') { throw 'Package root contains aca-manifest.txt, which would overwrite the backup manifest of the same name; remove it from the package' }
   if (@($rels | Where-Object { $_.StartsWith('.aca-') })) { throw 'Package has a top-level path starting with .aca-, a prefix the backup manifest keeps for its own records; remove it from the package' }
   $rootTop = @(Get-ChildItem -LiteralPath $root | ForEach-Object Name)
-  $pkgTop = @($rels | ForEach-Object { ($_ -split '\\')[0] } | Select-Object -Unique)
-  if ($rootTop -and -not @($pkgTop | Where-Object { $rootTop -contains $_ })) {
-    throw "Package top level ($($pkgTop -join ', ')) shares nothing with the top level of $root; wrong target?"
+  $pkgTop = @{}
+  foreach ($rel in $rels) { $pkgTop[($rel -split '\\', 2)[0]] = 1 }
+  if ($rootTop -and -not @($rootTop | Where-Object { $pkgTop.ContainsKey($_) })) {
+    throw "Package top level ($($pkgTop.psbase.Keys -join ', ')) shares nothing with the top level of $root; wrong target?"
   }
 
-  $added = @($rels | Where-Object { -not (Test-Path -LiteralPath (Join-Path $root $_)) })
-  "$name -> $root  $($rels.Count) files in package: $($rels.Count - $added.Count) to overwrite, $($added.Count) new"
+  "$name -> $root  $($rels.Count) files in package: $($changes.Overwrite.Count) to overwrite, $($added.Count) new"
   $addedDll = @($added | Where-Object { $_ -match '\.dll$' })
   if ($addedDll) { "New DLLs (not there yet; either new dependencies or the wrong target): $(($addedDll | Select-Object -First 20) -join ', ')" }
   # 只提示不拦：有的站点本来就要发 source map
   $maps = @($rels | Where-Object { $_ -match '\.map$' })
   if ($maps) { "Source maps in package, which can reveal the original source: $(($maps | Select-Object -First 20) -join ', ')" }
   if ($added) { "New files: $(($added | Select-Object -First 20) -join ', ')" }
-  $newest = $files | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  $newest = $changes.Newest
   "Newest file in package: $($newest.FullName.Substring($new.Length + 1))  $($newest.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))"
-  Assert-AcaDiskSpace $root $files $rels $added
-  $older = @(Get-AcaOlderFiles $root $files $rels $added)
+  $older = $changes.Older
   if ($older) { "Files older than the copies on the server$(if ($checkOnly -and -not $force) { ' (deploying needs --force)' }): $(($older | Select-Object -First 20) -join ', ')" }
   Invoke-AcaCoreCheck $web $name $root $new $exclude $work
   $before = Get-AcaHealth $web $name 1

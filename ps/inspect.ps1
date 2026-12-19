@@ -25,21 +25,6 @@ function Get-AcaFileHash($path) {
   $s = [IO.File]::OpenRead($path)
   try { Get-AcaHash $s } finally { $s.Close() }
 }
-# 备份的是被覆盖的旧文件，盘上要放得下它们再加上新包
-function Assert-AcaDiskSpace($root, $files, $rels, $added) {
-  $need = ($files | Measure-Object Length -Sum).Sum
-  for ($i = 0; $i -lt $files.Count; $i++) {
-    if ($added -notcontains $rels[$i]) { $need += (Get-Item -LiteralPath (Join-Path $root $rels[$i])).Length }
-  }
-  $free = (Get-PSDrive $root.Substring(0, 1)).Free
-  if ($free -lt $need) { throw "Only $([int]($free / 1MB))MB free on drive $($root.Substring(0, 1)), not enough for backup plus overwrite (about $([int]($need / 1MB))MB needed)" }
-}
-# 包比服务器旧：要么拿错了旧构建，要么服务器上有人手改过，两种都不该悄悄覆盖
-function Get-AcaOlderFiles($root, $files, $rels, $added) {
-  for ($i = 0; $i -lt $files.Count; $i++) {
-    if ($added -notcontains $rels[$i] -and (Get-Item -LiteralPath (Join-Path $root $rels[$i])).LastWriteTime -gt $files[$i].LastWriteTime.AddMinutes(1)) { $rels[$i] }
-  }
-}
 # IIS 起来了不代表应用起来了：在本机请求站点的首页（应用是它路径下的首页），优先 http、优先带域名的绑定。
 # http 跳到本站的 https 绑定时（强制 https 的站点都这样），跳转说明不了应用起没起来，改请求那个绑定。
 # 返回状态码；连不上返回 0，没有 http 和 https 绑定返回 -1。0 和 503 可能只是应用池还没起来，最多试 $tries 次；
