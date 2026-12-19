@@ -265,7 +265,7 @@ aca 先在每台服务器上同时下载解压、预检查，每台都通过后�
 > [!WARNING]
 > 发上了这次的服务器不先回退就重发，会把这次的版本当作备份，之后回退一次只能退到这次，退不回发布前的版本。
 
-- **aca 报 `Polling Cloud Assistant results failed`、`Timed out waiting for Cloud Assistant results`，或者被强杀、中途 Ctrl+C 时**，服务器上的脚本可能还在跑（发布最长 30 分钟）：先用 `aca status` 看发布记录，再决定要不要回退。
+- **aca 提示 `the script may still be running on the server`，或者被强杀、中途 Ctrl+C 时**，服务器上的脚本可能还在跑（发布最长 30 分钟）：先用 `aca status` 看发布记录，再决定要不要回退。
 - **脚本跑满 30 分钟被云助手强杀时**，站点或服务可能停着、文件可能只覆盖了一半，也没有发布记录。`aca rollback <站点> --check` 显示这台服务器要撤的是这次发布就回退，否则文件没动过，手动启起来：
 
   ```sh

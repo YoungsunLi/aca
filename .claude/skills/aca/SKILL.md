@@ -68,5 +68,5 @@ description: 用 aca CLI 管理阿里云 ECS（Windows Server）并把站点发�
 4. 某台服务器发布失败时，aca 不再发后面的服务器，已发布的不会自动回退，失败的那台服务器上会重新启动站点或服务。首页 5xx 或连不上且和发布前不同也算失败；发布前后一样的 5xx 不算，但要告诉用户这个站首页本来就不正常。
 5. 被云助手强杀（输出 `[Timeout]`）时，站点或服务可能停着、没有发布记录、文件可能只覆盖了一半：先跑 `aca rollback <站点> --check` 给用户看，这台服务器要撤的是这次发布（发布 ID 是开始时的 UTC 时间）就回退，否则文件没动过，用 `aca run` 启动站点和应用池或服务。
 6. 撤销这次发布或修好重发之前，都先跑 `aca rollback <站点> --check` 给用户看：要撤的是这次发布就确认后回退；是更早的发布说明哪台服务器都没发上，不用回退。发上了这次的服务器不先回退就重发，会把这次的版本当作备份，之后回退一次退不回发布前的版本。
-7. 报 `Polling Cloud Assistant results failed` 或 `Timed out waiting for Cloud Assistant results` 是看不到结果，不是发布失败，服务器上的脚本可能还在跑：先跑 `aca status <站点>` 看有没有这次的记录，不要马上回退。
+7. 提示 `the script may still be running on the server` 表示还不知道发布结果：先跑 `aca status <站点>` 看有没有这次的记录，不要马上回退。
 8. aca 被中途终止时，配了负载均衡的站点可能有服务器留在负载均衡外，用 `aca lb <站点>` 看。

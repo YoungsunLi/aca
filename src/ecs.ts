@@ -152,6 +152,10 @@ export class Ecs {
       // 默认超时只杀 powershell，脚本启动的进程会接着跑
       terminationMode: 'ProcessTree',
     }));
+    // DescribeInvocationResults 不带执行 ID 会列出其他命令的结果。
+    const invokeId = body?.invokeId?.trim();
+    const unknown = 'the script may still be running on the server';
+    if (!invokeId) throw new Error(`RunCommand returned no invokeId for ${instance}; ${unknown}`);
     // 云助手到时会强杀脚本并置 Timeout，本地再多等一分钟兜底，避免状态没更新时死等
     const deadline = Date.now() + (timeoutSec + 60) * 1000;
     let failures = 0;
@@ -160,19 +164,19 @@ export class Ecs {
       let r;
       try {
         const res = await this.#client.describeInvocationResults(new $Ecs.DescribeInvocationResultsRequest({
-          regionId: this.#region, invokeId: body?.invokeId, contentEncoding: 'PlainText',
+          regionId: this.#region, invokeId, contentEncoding: 'PlainText',
         }));
         r = res.body?.invocation?.invocationResults?.invocationResult?.[0];
         failures = 0;
       } catch (e) {
         // 轮询时的网络抖动不该让一次正在进行的发布"看起来失败"，连续 5 次才放弃
-        if (++failures >= 5) throw new Error(`Polling Cloud Assistant results failed 5 times in a row, invokeId=${body?.invokeId}; the script may still be running on the server: ${(e as Error).message}`);
+        if (++failures >= 5) throw new Error(`Polling Cloud Assistant results failed 5 times in a row, invokeId=${invokeId}; ${unknown}: ${(e as Error).message}`, { cause: e });
         continue;
       }
       if (r?.invocationStatus && TERMINAL_STATUS.has(r.invocationStatus)) {
         return { status: r.invocationStatus, exitCode: r.exitCode, output: r.output ?? '', error: r.errorInfo ?? '', dropped: r.dropped ?? 0 };
       }
     }
-    throw new Error(`Timed out waiting for Cloud Assistant results, invokeId=${body?.invokeId}; the script may still be running on the server, see Cloud Assistant in the ECS console`);
+    throw new Error(`Timed out waiting for Cloud Assistant results, invokeId=${invokeId}; ${unknown}`);
   }
 }
