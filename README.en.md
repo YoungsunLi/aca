@@ -235,6 +235,7 @@ aca first downloads, extracts and pre-checks on every server at the same time; o
 When the pre-check fails on any server, aca deploys to none of them:
 
 - **The package looks like a source directory, has an environment config at its root that isn't in `exclude` or looks like the wrong site or service, or there isn't enough disk space**.
+- **A path to deploy is a file on one side and a directory on the other**.
 - **The package has files older than the copies on the server**: usually an old build was picked up, or someone edited files on the server.
 - **Assembly references would fail to load after the deploy**: aca resolves the references of every assembly in bin the way the runtime does, through the binding redirects and the GAC, and blocks when this deploy breaks a reference that resolved before or new code references a version that doesn't match bin, usually because a NuGet package was upgraded without its binding redirects. Such problems don't stop the site from starting; they fail only when that code runs, so the home page check misses them. An assembly that new code references but that is in neither bin nor the GAC only gets a warning.
 - **The server lacks the .NET Framework version the package needs, or the app pool has the wrong bitness** (checked only for .NET Framework programs).

@@ -62,15 +62,16 @@ export async function* deploy(cfg: Config, name: string, path: string | undefine
       DEPLOY_ID: deployId, SHA256: pkg.sha256, FORCE: String(force), CHECK_ONLY: String(check),
     };
     const libs = targetLibs(cfg, name);
+    const inspection = [...libs, 'inspect', 'changes', ...target.kind === 'site' ? ['tls'] : []];
     // --check 不执行发布脚本，但只有这条命令带 -m，说明太长也要在预检查时拦下
     const command = preparePowerShell(
-      renderScript('deploy', { ...vars, PACKAGE: pkg.id, MESSAGE: message, KEEP: String(keep) }, [...libs, 'inspect', 'release', 'tls']),
+      renderScript('deploy', { ...vars, PACKAGE: pkg.id, MESSAGE: message, KEEP: String(keep) }, [...inspection, 'release']),
       message ? '; shorten -m' : '',
     );
     // 下载解压和预检查的几步各自一条命令，合在一起超出 RunCommand 的 24 KB；签名 URL 和 exclude 长度不定，只有下载那条带它们
     const scripts = [
       renderScript('fetch', { ...vars, URL: await signForEcs(cfg, object, timeout), EXCLUDE: exclude.join('\n') }, ['target', 'inspect']),
-      renderScript('check', vars, [...libs, 'inspect', 'tls', 'after']),
+      renderScript('check', vars, [...inspection, 'after']),
       renderScript('analyze', { ...vars, OVERWRITE_CONFIG: String(overwriteConfig) }, [...libs, 'config']),
       renderScript('refs', vars, [...libs, 'after']),
     ].map((script) => preparePowerShell(script));
