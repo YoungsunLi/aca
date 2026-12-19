@@ -36,12 +36,13 @@ const COMMAND_NAME = ['aca', ...process.argv.slice(2).map((a) => (/\s/.test(a) ?
 
 const MAX_COMMAND_BYTES = 24 * 1024;
 export type PowerShellCommand = { commandContent: string };
+export class CommandTooLong extends Error {}
 
 /** 发布和回退在摘流量前就要知道命令发不发得出去，发时用同一份编码结果。 */
 export function preparePowerShell(script: string, hint = ''): PowerShellCommand {
   const commandContent = Buffer.from(PS_PREAMBLE + script).toString('base64');
   if (commandContent.length > MAX_COMMAND_BYTES) {
-    throw new Error(`PowerShell command is ${commandContent.length} bytes after Base64 encoding; Cloud Assistant RunCommand allows at most ${MAX_COMMAND_BYTES} bytes${hint}`);
+    throw new CommandTooLong(`PowerShell command is ${commandContent.length} bytes after Base64 encoding; Cloud Assistant RunCommand allows at most ${MAX_COMMAND_BYTES} bytes${hint}`);
   }
   return { commandContent };
 }

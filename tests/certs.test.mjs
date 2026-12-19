@@ -8,7 +8,7 @@ function fixture(t, sites) {
   let active = 0;
   let peak = 0;
   const credential = { async getCredential() { await Promise.resolve(); calls.push('credential'); } };
-  const cfg = { region: 'cn-beijing', instances: {}, sites, credential };
+  const cfg = { region: 'cn-beijing', instances: { web: 'i-1' }, sites, credential };
   t.mock.method(Ecs.prototype, 'runPowerShell', async (instance) => {
     calls.push(instance);
     peak = Math.max(peak, ++active);
@@ -24,7 +24,7 @@ function fixture(t, sites) {
 }
 
 test('waits for credentials, checks up to four servers at once and sorts by urgency', async (t) => {
-  const instances = ['i-1', 'i-2', 'i-3', 'i-4'];
+  const instances = ['web', 'i-2', 'i-3', 'i-4'];
   const f = fixture(t, { a: { instances }, b: { instances: ['i-1', 'i-soon'] } });
   const { checks, failures } = await f.check();
   assert.deepEqual(f.calls, ['credential', ...instances, 'i-soon']);

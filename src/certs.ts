@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import type { Config } from './config.ts';
+import { type Config, instancesById } from './config.ts';
 import { Ecs, inParallel, preparePowerShell, records, type RunResult } from './ecs.ts';
 import { targetLease } from './lease.ts';
 import { uploadEncrypted } from './oss.ts';
@@ -15,7 +15,7 @@ const WARN_DAYS = 30;
 const ROW = /^(.+?)\t(\S+)\t(?:([0-9A-F]{40})\t(\S+)\t(-?\d+)\t(.*?)\t(True|False)|ERROR\t(.*))$/;
 
 // 查和换都覆盖登记站点所在服务器上的所有站点：没登记的站点一样在用这些证书
-const certInstances = (cfg: Config) => [...new Set(Object.values(cfg.sites).flatMap((s) => s.instances))];
+const certInstances = (cfg: Config) => [...instancesById(cfg.instances, Object.values(cfg.sites).flatMap((s) => s.instances)).values()];
 
 export async function checkCerts(cfg: Config): Promise<{ checks: CertCheck[]; failures: string[] }> {
   const instances = certInstances(cfg);

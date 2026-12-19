@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { type Config, getTarget, instanceId, lbRef } from './config.ts';
+import { type Config, getTarget, instanceId, instancesById, lbRef } from './config.ts';
 import { Ecs } from './ecs.ts';
 import { lbOf, type TakenOut } from './lb.ts';
 import { type Lease, targetLease } from './lease.ts';
@@ -17,6 +17,7 @@ const UPDATES_PENDING = String.raw`$cbs = 'HKLM:\SOFTWARE\Microsoft\Windows\Curr
 
 // 按给出的顺序一台一台重启、一台没恢复就停：和发布一样，负载均衡后面只少一台。只检查时看完每台服务器再报错
 export async function reboot(cfg: Config, names: string[], check: boolean) {
+  instancesById(cfg.instances, names, 'aca reboot');
   const failed: string[] = [];
   for (const [i, name] of names.entries()) {
     console.log(`== ${name}`);

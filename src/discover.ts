@@ -1,4 +1,4 @@
-import { type Config, instanceId } from './config.ts';
+import { type Config, instancesById } from './config.ts';
 import { Ecs, inParallel, records } from './ecs.ts';
 import { renderScript } from './ps.ts';
 
@@ -14,18 +14,21 @@ type Discovery = { found: Found[]; failures: string[]; notes: string[]; draft: D
 
 export async function discover(cfg: Config, names: string[]): Promise<Discovery> {
   const ecs = new Ecs(cfg);
-  const all = await ecs.listInstances();
-  const aliasOf = new Map(Object.entries(cfg.instances).map(([alias, id]) => [id, alias]));
-  // 没给服务器就盘点当前地域每台开着的 Windows 服务器；配置里没有别名的，用实例名当别名，重名的用实例 ID
-  const servers = names.length
-    ? names.map((name) => {
-      const id = instanceId(cfg.instances, name);
-      return { label: aliasOf.get(id) ?? name, id };
-    })
-    : all.filter((i) => i.osType === 'windows' && i.status === 'Running').map((i) => ({
-      label: aliasOf.get(i.id) ?? (i.name && all.filter((o) => o.name === i.name).length === 1 && !Object.hasOwn(cfg.instances, i.name) ? i.name : i.id),
-      id: i.id,
-    }));
+  const aliasOf = instancesById(cfg.instances, Object.keys(cfg.instances));
+  const servers = [];
+  if (names.length) {
+    for (const [id, name] of instancesById(cfg.instances, names)) servers.push({ id, label: aliasOf.get(id) ?? name });
+  } else {
+    // 配置里没有别名的，用实例名当别名，重名的用实例 ID
+    const all = await ecs.listInstances();
+    const counts = new Map<string, number>();
+    for (const { name } of all) counts.set(name, (counts.get(name) ?? 0) + 1);
+    for (const { id, name, osType, status } of all) {
+      if (osType !== 'windows' || status !== 'Running') continue;
+      const label = aliasOf.get(id) ?? (name && counts.get(name) === 1 && !Object.hasOwn(cfg.instances, name) ? name : id);
+      servers.push({ id, label });
+    }
+  }
   const failures: string[] = [];
   const found: Found[] = [];
   // 一台查不了（比如云助手客户端离线）不耽误看别的

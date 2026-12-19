@@ -110,9 +110,8 @@ export function relativePath(p: string): string {
 }
 
 function checkDeployable(file: string, what: string, d: Deployable, aliases: Record<string, string>) {
-  if (!d.instances?.length) throw new Error(`${file}: ${what} has no instances`);
-  const bad = d.instances.find((i) => !Object.hasOwn(aliases, i) && !i.startsWith('i-'));
-  if (bad) throw new Error(`${file}: "${bad}" in ${what} is neither an alias from instances nor an instance ID`);
+  if (!Array.isArray(d.instances) || !d.instances.length) throw new Error(`${file}: ${what} needs a non-empty array of instances`);
+  instancesById(aliases, d.instances, `${file}: ${what}`);
   if (d.keep !== undefined && !(Number.isInteger(d.keep) && d.keep > 0)) throw new Error(`${file}: keep of ${what} must be a positive integer`);
   if (d.overwriteConfig !== undefined && typeof d.overwriteConfig !== 'boolean') throw new Error(`${file}: overwriteConfig of ${what} must be true or false`);
   if (d.exclude !== undefined) {
@@ -140,7 +139,22 @@ function newCredential() {
 }
 
 /** 配置里的实例可以写别名，也可以直接写实例 ID */
-export const instanceId = (aliases: Record<string, string>, name: string) => aliases[name] ?? name;
+export const instanceId = (aliases: Config['instances'], name: string) => Object.hasOwn(aliases, name) ? aliases[name] : name;
+
+// 跨站点盘点时保留第一次出现的名字；发布顺序和重启顺序里重复的服务器可能是填错了，不能静默跳过。
+export function instancesById(aliases: Config['instances'], names: string[], requireUniqueFor?: string): Map<string, string> {
+  const first = new Map<string, string>();
+  for (const name of names) {
+    const id = instanceId(aliases, name);
+    if (requireUniqueFor && (!name || typeof name !== 'string' || typeof id !== 'string' || !/^m?i-\S+$/.test(id))) {
+      throw new Error(`${requireUniqueFor}: "${name}" is neither an instance ID nor an alias for one`);
+    }
+    const previous = first.get(id);
+    if (previous === undefined) first.set(id, name);
+    else if (requireUniqueFor) throw new Error(`${requireUniqueFor} lists ${id} more than once ("${previous}", "${name}")`);
+  }
+  return first;
+}
 
 export function getSite(cfg: Config, name: string): Site {
   const site = cfg.sites[name];
