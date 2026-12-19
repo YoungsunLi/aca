@@ -21,12 +21,21 @@ async function rollback(t, before, after) {
   const script = `
     $ErrorActionPreference = 'Stop'
     ${renderBare('release', {}, ['target', 'inspect'])}
-    function Get-Website { @{ physicalPath = (Join-Path $PWD 'site') } }
+    function Get-Website { @{ physicalPath = (Join-Path $PWD 'site'); bindings = @{ Collection = @(
+      @{ protocol = 'http'; bindingInformation = '*:80:app.example' }
+      @{ protocol = 'https'; bindingInformation = '*:443:app.example' }
+    ) } } }
     function Lock-AcaTarget {}
     function Stop-Website {}
     function Get-WebAppPoolState { @{ Value = 'Stopped' } }
     function Start-AcaTarget {}
-    function Get-AcaHomeStatus { [int](Get-Content -LiteralPath (Join-Path $PWD 'site/home')) }
+    function Start-Sleep {}
+    function Invoke-AcaHome($binding) {
+      if ($binding.protocol -eq 'https') { return 200 }
+      $code = [int](Get-Content -LiteralPath (Join-Path $PWD 'site/home'))
+      if ($code) { return $code, 'https://app.example/' }
+      0
+    }
     try { ${renderBare('rollback', { NAME: 'site', DIR: '', DEPLOYS: id })} }
     catch { $_.Exception.Message; exit 1 }
   `;
@@ -42,12 +51,12 @@ async function rollback(t, before, after) {
   return { ...result, actions };
 }
 
-for (const [before, after, failure] of [[200, 500, '500'], [200, 0, 'unreachable'], [500, 500], [500, 200]]) {
-  test(`rollback: home ${before} -> ${after}`, { skip: process.platform !== 'win32' }, async (t) => {
+for (const [before, after, failure] of [[302, 500, '500'], [200, 0, 'unreachable'], [500, 500], [500, 200]]) {
+  test(`rollback: HTTP ${before} -> ${after || 'unreachable'}, HTTPS 200`, { skip: process.platform !== 'win32' }, async (t) => {
     const { exitCode, output, actions } = await rollback(t, before, after);
     assert.equal(exitCode, failure ? 1 : 0, output);
     assert.deepEqual(actions, [failure ? 'leaveOut' : 'putBack']);
-    if (failure) assert.ok(output.includes(`Files restored, but home ${failure} (before: ${before})`), output);
+    if (failure) assert.ok(output.includes(`Files restored, but home ${failure} (before: 200)`), output);
     else assert.match(output, /OK: site rolled back/);
   });
 }

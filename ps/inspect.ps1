@@ -38,7 +38,7 @@ function Get-AcaHomeStatus($web, $tries) {
   $path = [Uri]::EscapeUriString("$($web.AppPath)/")
   for ($i = 1; ; $i++) {
     $code, $location = Invoke-AcaHome $b $hostName $path
-    $https = if ($b.protocol -eq 'http' -and $location -match '^https://([^/:?#]+)(?::(\d+))?') {
+    $https = if ($b.protocol -eq 'http' -and (301, 302, 303, 307, 308 -contains $code) -and $location -match '^https://([^/:?#]+)(?::(\d+))?') {
       $to = $matches[1]
       $port = if ($matches[2]) { $matches[2] } else { '443' }
       $c = @($all | Where-Object { $_.protocol -eq 'https' -and ($_.bindingInformation -split ':')[-2] -eq $port -and ('', $to) -contains (Get-AcaBindingHost $_) } | Sort-Object { -not (Get-AcaBindingHost $_) })[0]
