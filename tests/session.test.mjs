@@ -197,9 +197,17 @@ test('detects a client disconnect while its cloud session is still opening', asy
   assert.equal(f.tunnel.hasClient(), true);
 });
 
-test('reports API failures but ignores a rejection after closing', async (t) => {
-  const f = await fixture(t, () => Promise.reject(new Error('permission denied')));
+test('reports a slow API failure but ignores a rejection after closing', async (t) => {
+  const api = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const f = await fixture(t, () => { started.resolve(); return api.promise; });
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const c = await f.connect();
+  await started.promise;
+  t.mock.timers.tick(15_000);
+  t.mock.timers.reset();
+  assert.ok(f.tunnel.hasClient());
+  api.reject(new Error('permission denied'));
   c.resume();
   assert.equal(await f.tunnel.closed, 'permission denied');
   await until(() => c.destroyed);

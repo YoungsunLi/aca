@@ -87,7 +87,7 @@ class Relay {
   #ready = false;
   #stopped = false;
   #heartbeat?: NodeJS.Timeout;
-  #openTimer: NodeJS.Timeout;
+  #openTimer?: NodeJS.Timeout;
   #wait?: AbortController;
   #pumpTask = Promise.resolve();
   #pumping = false;
@@ -111,7 +111,6 @@ class Relay {
     socket.on('drain', () => { if (!this.#stopped) this.#ws?.resume(); });
     socket.on('error', (e) => { void this.stop(`Local remote desktop connection failed: ${e.message}`); });
     socket.on('close', () => { void this.stop(); });
-    this.#openTimer = setTimeout(() => { void this.stop('Timed out waiting for the Session Manager session to open'); }, OPEN_TIMEOUT_MS);
     void this.#open(open, fatal);
   }
 
@@ -123,6 +122,8 @@ class Relay {
       if (this.#stopped) return;
       const ws = new WebSocket(url, { maxPayload: 128 * 1024, perMessageDeflate: false });
       this.#ws = ws;
+      // 创建会话的 API 有自己的超时，提前断开本机连接会把 API 的报错当成旧连接的结果丢掉。
+      this.#openTimer = setTimeout(() => { void this.stop('Timed out waiting for the Session Manager session to open'); }, OPEN_TIMEOUT_MS);
       ws.on('error', (e) => { void this.stop(`Cloud Assistant Session Manager WebSocket failed: ${e.message}`); });
       ws.on('close', (code, reason) => { void this.stop(`Cloud Assistant Session Manager closed the connection (${code}${reason.length ? `: ${reason}` : ''})`); });
       ws.on('message', (data, binary) => this.#onMessage(data, binary));
