@@ -6,9 +6,18 @@ import { Ecs } from '../dist/ecs.js';
 function fixture(t, code) {
   const cause = Object.assign(new Error('request denied'), { code });
   t.mock.method($Ecs.default.prototype, 'startTerminalSessionWithOptions', async () => { throw cause; });
-  const ecs = new Ecs({ region: 'cn-guangzhou', instances: { web: 'i-test' }, credential: {} });
-  return { ecs, cause };
+  const credential = { getCredential: async () => ({ accessKeyId: 'test', accessKeySecret: 'test' }) };
+  const ecs = new Ecs({ region: 'cn-guangzhou', instances: { web: 'i-test' }, credential });
+  t.mock.method($Ecs.default.prototype, 'runCommand', async () => ({ body: {} }));
+  const poll = t.mock.method($Ecs.default.prototype, 'describeInvocationResults', assert.fail);
+  return { ecs, cause, poll };
 }
+
+test('runPowerShell does not poll unrelated commands when RunCommand omits invokeId', async (t) => {
+  const { ecs, poll } = fixture(t);
+  await assert.rejects(ecs.runPowerShell('web', 'Get-Date', 60), /no invokeId for web; the script may still be running/);
+  assert.equal(poll.mock.callCount(), 0);
+});
 
 for (const [code, hint] of [['InvalidOperation.SecurityGroupRuleDenied', true], ['Forbidden.RAM', false]]) {
   test(`startTerminalSession ${hint ? 'adds' : 'omits'} the account setting hint for ${code}`, async (t) => {

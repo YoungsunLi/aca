@@ -265,7 +265,7 @@ When a server fails, aca doesn't deploy to the servers after it, and no overwrit
 > [!WARNING]
 > If you deploy again without rolling back first, the servers that got this deploy back up its files, so a rollback afterwards only takes them back to this deploy, not to the version before it.
 
-- **When aca reports `Polling Cloud Assistant results failed` or `Timed out waiting for Cloud Assistant results`, or is killed or stopped with Ctrl+C**, the script may still be running on the server (up to 30 minutes for a deploy): check the deploy log with `aca status` before deciding whether to roll back.
+- **When aca reports `the script may still be running on the server` or is killed or stopped with Ctrl+C**, check the deploy log with `aca status` before deciding whether to roll back. A deploy script can run for up to 30 minutes.
 - **If Cloud Assistant kills the script at its 30-minute limit**, the site or service may be left stopped, files may be half overwritten, and no log entry is written. If `aca rollback <site> --check` shows this server would roll back this deploy, roll back; otherwise its files are untouched, so start it again with:
 
   ```sh
