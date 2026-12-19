@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { type Config, instancesById } from './config.ts';
-import { Ecs, inParallel, preparePowerShell, records, type RunResult } from './ecs.ts';
+import { Ecs, queryServers, records, type RunResult } from './ecs.ts';
 import { targetLease } from './lease.ts';
 import { uploadEncrypted } from './oss.ts';
 import { renderScript } from './ps.ts';
@@ -21,12 +21,7 @@ export async function checkCerts(cfg: Config): Promise<{ checks: CertCheck[]; fa
   const instances = certInstances(cfg);
   const checks: CertCheck[] = [];
   const failures: string[] = [];
-  if (!instances.length) return { checks, failures };
-
-  const ecs = new Ecs(cfg);
-  const script = preparePowerShell(renderScript('certs', {}, ['tls', 'certcommon']));
-  // 一次向所有服务器发 RunCommand 容易触发同地域的 API 限流
-  const results = await inParallel(cfg, instances, (instance) => ecs.runPowerShell(instance, script, 300).catch((e: Error) => e), 4);
+  const results = await queryServers(cfg, instances, renderScript('certs', {}, ['tls', 'certcommon']), 300);
   for (const [i, r] of results.entries()) {
     const instance = instances[i];
     if (r instanceof Error || r.status !== 'Success') {

@@ -9,7 +9,7 @@ import { getSite, getTarget, loadConfig, relativePath, targetVars } from './conf
 import { deploy, type DeployOptions } from './deploy.ts';
 import { diff, printDiff } from './diff.ts';
 import { discover, printDiscovery } from './discover.ts';
-import { type Assistant, Ecs, type RunResult } from './ecs.ts';
+import { type Assistant, Ecs, queryServers, type RunResult } from './ecs.ts';
 import { isWeight, siteLb } from './lb.ts';
 import { targetLease } from './lease.ts';
 import { type LogOptions, readEvents, readLogs, type Tail } from './logs.ts';
@@ -116,10 +116,18 @@ program.command('status [target]').description('Show what each server is running
       return;
     }
     const target = getTarget(cfg, name);
-    const ecs = new Ecs(cfg);
-    for (const instance of target.instances) {
-      console.log(`== ${instance}`);
-      report(await ecs.runPowerShell(instance, renderScript('status', targetVars(name, target), [...targetLibs(cfg, name), 'inspect', 'newest', 'tls', 'state']), 120 + HOME_WAIT));
+    const script = renderScript('status', targetVars(name, target), [...targetLibs(cfg, name), 'inspect', 'newest', 'tls', 'state']);
+    const { instances } = target;
+    const results = await queryServers(cfg, instances, script, 120 + HOME_WAIT);
+    for (const [i, result] of results.entries()) {
+      const instance = instances[i];
+      if (result instanceof Error) {
+        console.error(`${instance}: ${result.message}`);
+        process.exitCode = 1;
+      } else {
+        console.log(`== ${instance}`);
+        report(result);
+      }
     }
   });
 

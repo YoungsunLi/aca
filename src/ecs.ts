@@ -49,6 +49,7 @@ export function preparePowerShell(script: string, hint = ''): PowerShellCommand 
 
 /** 只读、互不影响的操作几台服务器同时跑，一台台来的话时间要相加 */
 export async function inParallel<T>(cfg: Config, instances: string[], run: (instance: string) => Promise<T>, limit = instances.length): Promise<T[]> {
+  if (!instances.length) return [];
   // SDK 的默认凭证链第一次取凭证时被并发调用，会有调用拿到链上还没试通的那一环而报错；先取一次把链定下来
   await cfg.credential.getCredential();
   const pending = instances.entries();
@@ -57,6 +58,13 @@ export async function inParallel<T>(cfg: Config, instances: string[], run: (inst
     for (const [i, instance] of pending) results[i] = await run(instance);
   }));
   return results;
+}
+
+// 同一个查询脚本只编码一次。限制并发以免触发同地域的 API 限流，一台查不了不耽误看别的。
+export function queryServers(cfg: Config, instances: string[], script: string, timeoutSec: number): Promise<(RunResult | Error)[]> {
+  const command = preparePowerShell(script);
+  const ecs = new Ecs(cfg);
+  return inParallel(cfg, instances, (instance) => ecs.runPowerShell(instance, command, timeoutSec).catch((e: Error) => e), 4);
 }
 
 export class Ecs {
