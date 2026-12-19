@@ -16,9 +16,10 @@ function Import-AcaPfx($flags) {
 }
 function Read-AcaSource {
   if (-not $url) {
-    $cert = @(Get-Item -LiteralPath "Cert:\LocalMachine\My\$thumbprint", "Cert:\LocalMachine\WebHosting\$thumbprint" -ErrorAction SilentlyContinue)[0]
-    if ($cert -and -not $cert.HasPrivateKey) { throw "Certificate $thumbprint has no private key on this server" }
-    return $cert
+    $copies = @(Get-Item -LiteralPath "Cert:\LocalMachine\My\$thumbprint", "Cert:\LocalMachine\WebHosting\$thumbprint" -ErrorAction SilentlyContinue)
+    foreach ($cert in $copies) { if ($cert.HasPrivateKey) { return $cert } }
+    if ($copies) { throw "Certificate $thumbprint has no private key on this server" }
+    return
   }
   Invoke-WebRequest -Uri $url -OutFile $download -UseBasicParsing
   # 在内存里解密，磁盘上不落明文 PFX；IV 是头 16 字节
