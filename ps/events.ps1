@@ -107,7 +107,11 @@ if ($web) {
     Add-AcaSpan $p $open[$p] $(if ($alive) { [datetime]::MaxValue } else { $open[$p].AddMinutes(1) })
   }
 }
-$candidates = @(foreach ($e in @(Read-AcaEvents Application (Format-AcaQuery @() $window) $true)) { if ($providers -contains $e.ProviderName) { @{ E = $e; Own = Test-AcaOwn $e; Pid = Get-AcaEventPid $e } } })
+$query = Format-AcaQuery $(if ($web) { $providers }) $window
+$candidates = @(Read-AcaEvents Application $query $true | ForEach-Object {
+  if ($web -or $providers -contains $_.ProviderName) { @{ E = $_; Own = Test-AcaOwn $_; Pid = Get-AcaEventPid $_ } }
+  else { $_.Dispose() }
+})
 # 认定是它的事件也说明那一刻那个进程是它的，所以先认完一遍再按进程找
 foreach ($c in $candidates) { if ($c.Own -and $null -ne $c.Pid) { Add-AcaNear $near $c.Pid $c.E.TimeCreated } }
 $app = @(foreach ($c in $candidates) { if ($c.Own -or ($null -eq $c.Own -and $null -ne $c.Pid -and ((Test-AcaSpan $c.Pid $c.E.TimeCreated) -or (Test-AcaNear $near $c.Pid $c.E.TimeCreated)))) { $c.E } })
