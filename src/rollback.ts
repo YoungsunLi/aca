@@ -1,5 +1,5 @@
 import { type Config, getTarget, targetVars } from './config.ts';
-import { Ecs, type PowerShellCommand, preparePowerShell, type RunResult } from './ecs.ts';
+import { Ecs, type PowerShellCommand, preparePowerShell, queryServers, type RunResult } from './ecs.ts';
 import { lbOf, outOfLb } from './lb.ts';
 import { targetLease } from './lease.ts';
 import { HOME_WAIT } from './overview.ts';
@@ -13,39 +13,36 @@ export type RollbackPlan = { since: string; steps: { name: string; backups: Back
 // 备份是一层层叠上去的，退 since 那次发布就得连它之后的一起退。
 // 没参与这些发布的服务器跳过，否则会把它更早的备份错灌回去
 export async function planRollback(cfg: Config, name: string, deployId?: string): Promise<RollbackPlan> {
-  const ecs = new Ecs(cfg);
   const target = getTarget(cfg, name);
-  const backups = new Map<string, Backup[]>();
-  // 每台服务器按 keep 清理到了哪次发布，没清理过是空串
-  const pruned = new Map<string, string>();
   const vars = targetVars(name, target);
   const libs = [...targetLibs(cfg, name), 'inspect'];
-  const list = preparePowerShell(renderScript('backups', vars, libs));
-  for (const instance of target.instances) {
-    const r = await ecs.runPowerShell(instance, list, 120);
+  const results = await queryServers(cfg, target.instances, renderScript('backups', vars, libs), 120);
+  const histories = results.map((r, i) => {
+    const instance = target.instances[i];
+    if (r instanceof Error) throw r;
     if (r.status !== 'Success') throw new Error(`${instance}: failed to list backups: ${r.output.trim() || r.error}`);
     if (r.dropped) throw new Error(`${instance}: Cloud Assistant truncated the backup list by ${r.dropped} bytes; remove old backups before rolling back`);
     // 只认符合格式的行，PowerShell 偶尔混进来的 WARNING 之类不能污染结果
-    backups.set(instance, [...r.output.matchAll(/^(\d{8}T\d{6}Z)\|(\d+)\|(\d+)\|(\d+)\|(.*?)\r?$/gm)].map(([, deployId, restored, added, bytes, log]) => (
+    const backups = [...r.output.matchAll(/^(\d{8}T\d{6}Z)\|(\d+)\|(\d+)\|(\d+)\|(.*?)\r?$/gm)].map(([, deployId, restored, added, bytes, log]) => (
       { deployId, restored: Number(restored), added: Number(added), bytes: Number(bytes), log }
-    )));
-    pruned.set(instance, /^pruned\|(.+?)\r?$/m.exec(r.output)?.[1] ?? '');
-  }
-  const ids = [...backups.values()].flat().map((b) => b.deployId).sort();
+    ));
+    return { instance, backups, pruned: /^pruned\|(.+?)\r?$/m.exec(r.output)?.[1] ?? '' };
+  });
+  const ids = histories.flatMap(({ backups }) => backups.map((b) => b.deployId)).sort();
   if (!ids.length) throw new Error(`${name} has no backups to roll back to`);
   if (deployId && !ids.includes(deployId)) throw new Error(`No server has a backup of deploy ${deployId}; list the backups that are left with aca rollback ${name} --check`);
   const since = deployId ?? ids.at(-1)!;
   // 清理掉的备份里有 since 或更晚的发布，这台服务器就退不全；跳过它只退其它服务器，各服务器的版本就不一致了
-  const broken = [...pruned].find(([, id]) => id >= since);
-  if (broken) throw new Error(`${broken[0]} has pruned its backup of deploy ${broken[1]} (keep), so it cannot roll back every deploy since ${since}; to go back further, redeploy an older build`);
+  const broken = histories.find(({ pruned }) => pruned >= since);
+  if (broken) throw new Error(`${broken.instance} has pruned its backup of deploy ${broken.pruned} (keep), so it cannot roll back every deploy since ${since}; to go back further, redeploy an older build`);
   // 每台服务器要撤的发布次数不同，哪怕只有最后一台的命令超限，也不能先退前面的服务器
-  const steps = [...backups].map(([instance, history]) => {
-    const undo = history.filter((b) => b.deployId >= since);
+  const steps = histories.map(({ instance, backups }) => {
+    const undo = backups.filter((b) => b.deployId >= since);
     const command = undo.length ? preparePowerShell(
       renderScript('rollback', { ...vars, DEPLOYS: undo.map((b) => b.deployId).join('\n') }, [...libs, 'release', 'tls']),
       `; too many deploys to roll back at once on ${instance}`,
     ) : undefined;
-    return { name: instance, backups: history, undo, command };
+    return { name: instance, backups, undo, command };
   });
   // 备份按目录名里的服务器时间排先后，服务器时间往回调过，这个先后就和发布 ID 对不上，照着退会退出错的版本
   const disordered = steps.find(({ backups, undo }) => undo.some((b, i) => b !== backups[i] || (i > 0 && b.deployId > undo[i - 1].deployId)));

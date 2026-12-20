@@ -83,25 +83,20 @@ export class Ecs {
     this.#client = new $Ecs.default(new $OpenApi.Config({ credential, endpoint: `ecs.${region}.aliyuncs.com` }));
   }
 
-  async listInstances(): Promise<Instance[]> {
-    const result: Instance[] = [];
-    let nextToken: string | undefined;
-    do {
+  listInstances(): Promise<Instance[]> {
+    return collect(async (nextToken) => {
       const { body } = await this.#client.describeInstances(new $Ecs.DescribeInstancesRequest({ regionId: this.#region, maxResults: 100, nextToken }));
-      for (const i of body?.instances?.instance ?? []) {
-        result.push({
-          id: i.instanceId ?? '',
-          name: i.instanceName ?? '',
-          status: i.status ?? '',
-          os: i.OSName ?? '',
-          osType: i.OSType ?? '',
-          publicIp: i.eipAddress?.ipAddress || i.publicIpAddress?.ipAddress?.[0] || '',
-          privateIp: i.vpcAttributes?.privateIpAddress?.ipAddress?.[0] ?? '',
-        });
-      }
-      nextToken = body?.nextToken || undefined;
-    } while (nextToken);
-    return result;
+      const items = body?.instances?.instance?.map((i) => ({
+        id: i.instanceId ?? '',
+        name: i.instanceName ?? '',
+        status: i.status ?? '',
+        os: i.OSName ?? '',
+        osType: i.OSType ?? '',
+        publicIp: i.eipAddress?.ipAddress || i.publicIpAddress?.ipAddress?.[0] || '',
+        privateIp: i.vpcAttributes?.privateIpAddress?.ipAddress?.[0] ?? '',
+      }));
+      return { items, nextToken: body?.nextToken };
+    });
   }
 
   listManagedInstances() {
@@ -113,24 +108,19 @@ export class Ecs {
 
   // 查托管实例必须传 ID，否则云助手只返回 ECS 的状态。
   async assistantStatus(ids?: string[]): Promise<Map<string, Assistant>> {
-    const result = new Map<string, Assistant>();
-    let nextToken: string | undefined;
-    do {
+    const statuses = await collect(async (nextToken) => {
       const { body } = await this.#client.describeCloudAssistantStatus(new $Ecs.DescribeCloudAssistantStatusRequest({
         regionId: this.#region, instanceId: ids, maxResults: ids ? undefined : 50, nextToken,
       }));
-      for (const s of body?.instanceCloudAssistantStatusSet?.instanceCloudAssistantStatus ?? []) {
-        result.set(s.instanceId ?? '', {
-          online: s.cloudAssistantStatus === 'true',
-          version: s.cloudAssistantVersion ?? '',
-          heartbeat: s.lastHeartbeatTime ?? '',
-          supportSessionManager: s.supportSessionManager === true,
-          osType: s.OSType ?? '',
-        });
-      }
-      nextToken = body?.nextToken || undefined;
-    } while (nextToken);
-    return result;
+      return { items: body?.instanceCloudAssistantStatusSet?.instanceCloudAssistantStatus, nextToken: body?.nextToken };
+    });
+    return new Map(statuses.map((s) => [s.instanceId ?? '', {
+      online: s.cloudAssistantStatus === 'true',
+      version: s.cloudAssistantVersion ?? '',
+      heartbeat: s.lastHeartbeatTime ?? '',
+      supportSessionManager: s.supportSessionManager === true,
+      osType: s.OSType ?? '',
+    }]));
   }
 
   /** 会话管理的端口转发通道，url 交给 forwardPort 接上本机端口 */
