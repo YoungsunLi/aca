@@ -12,7 +12,7 @@
 
 Deploy IIS sites and Windows services to Windows ECS instances automatically, roll them back, run PowerShell, open a remote desktop, and check or replace SSL certificates.
 
-- **Nothing else to install and no ports to open on the servers**: aca works through Alibaba Cloud [Cloud Assistant](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-10) and needs just an AccessKey and an OSS bucket.
+- **Nothing else to install and no ports to open on ECS**: aca uses the preinstalled [Cloud Assistant](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-10) client.
 - **One command deploys every server**: aca goes one server at a time: it stops the site or service, backs up, copies over, starts and checks it, and stops at the first failure; with a load balancer (CLB, ALB or NLB), it takes the server out first and puts it back after.
 - **A pre-check before every deploy**: aca catches a stale build, assembly references that would fail only when the code runs, or a .NET Framework version the server lacks, before stopping any site.
 - **.NET Framework projects keep the server's own `web.config`**: aca leaves connection strings and other per-server values alone and merges in only what the build decides, such as binding redirects.
@@ -49,7 +49,10 @@ Other AI agents that support the open Agent Skills standard can install it with 
 
 ## Configuration
 
-Write a config at `~/.aca/config.json`, or point the `ACA_CONFIG` environment variable at another path. Start with `region` and `oss`, then run `aca discover`: aca lists the sites and services on every server (leaving out services installed under Windows, Program Files and ProgramData) and ends with a draft of `instances`, `sites` and `services` to fill the rest from.
+Set up [credentials](#credentials-and-permissions) and write a config at `~/.aca/config.json` or the path in `ACA_CONFIG`. To list ECS instances, open a remote desktop or run PowerShell (without `-o`) by instance ID, the config needs only the region, e.g. `{"region":"cn-hangzhou"}`.
+
+- Before deploying, run `aca discover` and use the draft it prints for `instances`, `sites` and `services`. It checks running Windows ECS instances by default and skips services installed under Windows, Program Files or ProgramData.
+- **Commands that require `oss.bucket`**: `deploy`, `run -o`, `pull`, `push`, `logs`, `events`, `diff`, `certs replace`, `rollback`, `reboot` and `lb restore`, except for `rollback --check`, `reboot --check` and `certs replace --check` with a thumbprint.
 
 ```json
 {

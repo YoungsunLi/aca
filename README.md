@@ -12,7 +12,7 @@
 
 在 Windows ECS 上自动发布 IIS 站点和 Windows 服务，也能回退、执行 PowerShell、打开远程桌面、检查和更换 SSL 证书。
 
-- **服务器上不用另装东西、不用开端口**：aca 经[阿里云云助手](https://help.aliyun.com/zh/ecs/user-guide/overview-10)操作服务器，只需 AccessKey 和一个 OSS bucket。
+- **ECS 上不用另装东西、不用开端口**：aca 通过预装的[阿里云云助手](https://help.aliyun.com/zh/ecs/user-guide/overview-10)操作服务器。
 - **一条命令发完所有服务器**：aca 发完一台再发下一台，每台都是停下站点或服务、备份、覆盖、启动、检查，失败就停；配了负载均衡（CLB、ALB、NLB）还先把这台服务器摘出，发完放回。
 - **发布前有预检查**：拿错了旧构建、程序集引用发布后才会报错、服务器没装要的 .NET Framework 版本，aca 在停站之前就拦下。
 - **.NET Framework 项目的 `web.config` 以服务器上那份为准**：连接串这类按服务器填的值不动，aca 只把绑定重定向这类由构建决定的部分合进去。
@@ -49,7 +49,10 @@ aca skill install  # 给 Claude Code、Codex 装上 skill，升级 aca 后再跑
 
 ## 配置
 
-在 `~/.aca/config.json` 写一份配置，或设置环境变量 `ACA_CONFIG` 指向别的路径。先写好 `region` 和 `oss`，再跑 `aca discover`：aca 列出每台服务器上的站点和服务（装在 Windows、Program Files、ProgramData 目录里的服务不列），最后给出 `instances`、`sites`、`services` 的草稿，照着填。
+配好[凭证](#凭证和权限)后，在 `~/.aca/config.json` 写配置，也可以用 `ACA_CONFIG` 指定文件路径。列出 ECS、按实例 ID 打开远程桌面或执行 PowerShell（不加 `-o`），配置文件只需地域，例如 `{"region":"cn-hangzhou"}`。
+
+- 发布前跑 `aca discover`，按草稿填 `instances`、`sites` 和 `services`。默认只查运行中的 Windows ECS，跳过装在 Windows、Program Files 和 ProgramData 目录里的服务。
+- **需要 `oss.bucket` 的命令**：`deploy`、`run -o`、`pull`、`push`、`logs`、`events`、`diff`、`certs replace`、`rollback`、`reboot` 和 `lb restore`。`rollback --check`、`reboot --check` 和按指纹换证书的 `--check` 除外。
 
 ```json
 {

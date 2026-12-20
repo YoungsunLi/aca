@@ -163,6 +163,8 @@ certs.command('replace [source]').description('On every server of the configured
     const { fromCloud, passwordFile } = opts;
     if (fromCloud && (source || passwordFile)) throw new Error('--from-cloud takes no source and no --password-file: aca builds the PFX itself, with a password of its own');
     const cfg = loadConfig();
+    // 没配中转用的 bucket 就不要下载私钥，--check 也要把 PFX 传到服务器。
+    if (fromCloud) void cfg.oss;
     await reportEach(replaceCert(cfg, fromCloud ? await cloudSource(cfg, fromCloud) : readSource(source, passwordFile), opts));
   });
 

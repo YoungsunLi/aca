@@ -5,7 +5,7 @@ description: 用 aca CLI 管理阿里云 ECS（Windows Server）并把站点发�
 
 # aca：阿里云 ECS / IIS 与 Windows 服务发布
 
-前提：aca 用 `npm install -g @ninesols/aca-cli` 安装，找不到命令就请用户先装。配置文件是 `ACA_CONFIG` 指向的文件或 `~/.aca/config.json`，凭证来自环境变量或 `aliyun configure` 写的 `~/.aliyun/config.json`。没有配置文件时，问用户地域和 OSS bucket，写好 `region` 和 `oss` 再跑 `aca discover`，按发布流程第 1 步起草其余部分。
+前提：aca 用 `npm install -g @ninesols/aca-cli` 安装，找不到命令就请用户先装。配置文件是 `ACA_CONFIG` 指向的文件或 `~/.aca/config.json`，凭证来自环境变量或 `aliyun configure` 写的 `~/.aliyun/config.json`。没有配置文件时，问用户地域，先配 `region`。缺站点或服务配置时（包括查 `status`、`certs`），按发布流程第 1 步跑 `aca discover`。`rdp` 不用 OSS；`run -o`、`pull`、`push` 等需要 OSS 的命令缺 `oss.bucket` 时再问用户。
 
 ## 权限
 

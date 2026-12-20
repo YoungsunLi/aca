@@ -11,27 +11,41 @@ import { reboot } from '../dist/reboot.js';
 
 function fixture(t, output) {
   const cfg = {
-    region: 'cn-beijing', oss: { bucket: 'example-bucket' }, instances: { web: 'i-1', other: 'i-1' },
+    region: 'cn-beijing', instances: { web: 'i-1', other: 'i-1' },
     sites: { a: { instances: ['web'] } }, services: { b: { instances: ['i-1'], dir: 'D:\\b' } },
     credential: { getCredential: async () => {} },
   };
   t.mock.method(Ecs.prototype, 'listInstances', assert.fail);
   const run = t.mock.method(Ecs.prototype, 'runPowerShell', async () => ({ status: 'Success', output, dropped: 0 }));
-  return { cfg, run };
+  function load() {
+    const dir = mkdtempSync(join(tmpdir(), 'aca-config-'));
+    const saved = process.env.ACA_CONFIG;
+    t.after(() => {
+      if (saved === undefined) delete process.env.ACA_CONFIG; else process.env.ACA_CONFIG = saved;
+      rmSync(dir, { recursive: true, force: true });
+    });
+    process.env.ACA_CONFIG = join(dir, 'config.json');
+    writeFileSync(process.env.ACA_CONFIG, JSON.stringify(cfg));
+    return loadConfig();
+  }
+  return { cfg, run, load };
 }
 
+test('OSS can be omitted until a command needs the bucket', (t) => {
+  const cfg = fixture(t).load();
+  assert.throws(() => cfg.oss, /requires oss\.bucket/);
+});
+
+test('an explicit OSS section still needs a bucket', (t) => {
+  const { cfg, load } = fixture(t);
+  cfg.oss = {};
+  assert.throws(load, /oss\.bucket is required/);
+});
+
 test('a target cannot list the same server under different aliases', (t) => {
-  const { cfg } = fixture(t);
+  const { cfg, load } = fixture(t);
   cfg.sites.a.instances.push('other');
-  const dir = mkdtempSync(join(tmpdir(), 'aca-config-'));
-  const saved = process.env.ACA_CONFIG;
-  t.after(() => {
-    if (saved === undefined) delete process.env.ACA_CONFIG; else process.env.ACA_CONFIG = saved;
-    rmSync(dir, { recursive: true, force: true });
-  });
-  process.env.ACA_CONFIG = join(dir, 'config.json');
-  writeFileSync(process.env.ACA_CONFIG, JSON.stringify(cfg));
-  assert.throws(loadConfig, /site "a" lists i-1 more than once/);
+  assert.throws(load, /site "a" lists i-1 more than once/);
 });
 
 test('reboot rejects repeated or malformed IDs before checking the first server', async (t) => {
