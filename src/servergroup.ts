@@ -5,10 +5,12 @@ import $OpenApi from '@alicloud/openapi-client';
 import type { Config } from './config.ts';
 import type { Group, Member } from './lb.ts';
 import type { Lease } from './lease.ts';
-import { collect, leasedConfig, TIMEOUTS } from './openapi.ts';
+import { collect, leasedConfig, listenerChecks, TIMEOUTS } from './openapi.ts';
 
 // ALB、NLB 改权重是异步的：接口返回后组里这一条先变成 Configuring，回到 Available 才算生效；变更中再改，接口直接报错
 const SETTLE = 120_000;
+const checkAlbHealth = listenerChecks(100, 3000);
+const checkNlbHealth = listenerChecks(10, 1000);
 
 type Server = { serverId?: string; serverType?: string; port?: number; weight?: number; status?: string };
 // 变更中的监听照样在转发
@@ -117,8 +119,9 @@ export class AlbGroup extends ServerGroup {
       return { items: body?.listeners, nextToken: body?.nextToken };
     });
     const result = new Set<string>();
-    for (const l of listeners.filter((l) => carries(l.listenerStatus))) {
+    await checkAlbHealth(listeners.filter((l) => carries(l.listenerStatus)), async (l, beforeRequest) => {
       const infos = await collect(async (nextToken) => {
+        await beforeRequest();
         const { body } = await this.#client.getListenerHealthStatus(new $Alb.GetListenerHealthStatusRequest({ listenerId: l.listenerId, includeRule: true, maxResults: 30, nextToken }));
         return { items: [...body?.listenerHealthStatus ?? [], ...body?.ruleHealthStatus ?? []].flatMap((h) => h.serverGroupInfos ?? []), nextToken: body?.nextToken };
       });
@@ -126,7 +129,7 @@ export class AlbGroup extends ServerGroup {
         if (info.serverGroupId !== this.id || info.healthCheckEnabled !== 'on' || info.actionType === 'TrafficMirror') continue;
         for (const s of info.nonNormalServers ?? []) result.add(`${s.serverId} ${s.port}`);
       }
-    }
+    });
     return result;
   }
 }
@@ -177,13 +180,14 @@ export class NlbGroup extends ServerGroup {
       return { items: body?.listeners, nextToken: body?.nextToken };
     });
     const result = new Set<string>();
-    for (const l of listeners.filter((l) => l.serverGroupId === this.id && carries(l.listenerStatus))) {
+    await checkNlbHealth(listeners.filter((l) => l.serverGroupId === this.id && carries(l.listenerStatus)), async (l, beforeRequest) => {
+      await beforeRequest();
       const { body } = await this.#client.getListenerHealthStatus(new $Nlb.GetListenerHealthStatusRequest({ regionId: this.cfg.region, listenerId: l.listenerId }));
       for (const info of (body?.listenerHealthStatus ?? []).flatMap((h) => h.serverGroupInfos ?? [])) {
         if (info.serverGroupId !== this.id || !info.heathCheckEnabled) continue;
         for (const s of info.nonNormalServers ?? []) result.add(`${s.serverId} ${s.port}`);
       }
-    }
+    });
     return result;
   }
 }
