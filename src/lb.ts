@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { ClbDefaultGroup, ClbVServerGroup } from './clb.ts';
+import { ClbGroup } from './clb.ts';
 import { type Config, getSite, instanceId, lbRef } from './config.ts';
 import type { RunResult } from './ecs.ts';
 import type { Lease } from './lease.ts';
@@ -152,8 +152,7 @@ export function lbOf(cfg: Config, site: string, held?: Lease): Lb | undefined {
   const { product, id } = ref;
   const group = product === 'alb' ? new AlbGroup(cfg, id, held)
     : product === 'nlb' ? new NlbGroup(cfg, id, held)
-    : id.startsWith('rsp-') ? new ClbVServerGroup(cfg, id, held)
-    : new ClbDefaultGroup(cfg, id, held);
+    : new ClbGroup(cfg, id, held);
   return new Lb(group, ref.scope, cfg.instances);
 }
 
