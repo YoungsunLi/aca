@@ -200,7 +200,9 @@ class Relay {
       this.#kick();
     } else if (state !== undefined && TERMINAL.has(state)) {
       const reason = m.payload.subarray(1).toString('utf8');
-      void this.stop(`Cloud Assistant Session Manager closed the session${reason ? `: ${reason}` : ''}`);
+      const hint = reason === 'ShellExited' && this.#socket.bytesWritten === 0
+        ? '; check that Remote Desktop is enabled on the server and listening on port 3389' : '';
+      void this.stop(`Cloud Assistant Session Manager closed the session${reason ? `: ${reason}` : ''}${hint}`);
     }
   }
 
