@@ -8,8 +8,6 @@ import { collect, leasedConfig, TIMEOUTS } from './openapi.ts';
 type Slb = InstanceType<typeof $Slb.default>;
 type Listener = $Slb.DescribeLoadBalancerListenersResponseBodyListeners;
 
-const slbOf = ({ credential, region }: Config) => new $Slb.default(new $OpenApi.Config({ credential, regionId: region, ...TIMEOUTS }));
-
 // 健康状态 unavailable 既可能是没开检查，也可能是还没查完，开没开得看监听配置
 const listenersOf = (client: Slb, region: string, lb: string) => collect(async (nextToken) => {
   const { body } = await client.describeLoadBalancerListeners(new $Slb.DescribeLoadBalancerListenersRequest({ regionId: region, loadBalancerId: [lb], maxResults: 100, nextToken }));
@@ -37,101 +35,78 @@ async function normalOf(client: Slb, region: string, lb: string): Promise<Map<st
 const ecsOnly = (servers: { type?: string; serverId?: string; weight?: number; port?: number }[] | undefined): Member[] =>
   (servers ?? []).filter((s) => s.type === 'ecs').map((s) => ({ id: s.serverId!, weight: s.weight!, port: s.port }));
 
-export class ClbDefaultGroup implements Group {
+export class ClbGroup implements Group {
   readonly label: string;
   #cfg: Config;
-  #id: string;
   #held?: Lease;
   #client: Slb;
+  #vGroup?: string;
+  // 虚拟服务器组所在的 CLB 实例由 members 查到
+  #lb?: string;
   // 监听在发布过程中不会变，查一次
   #checked?: Promise<string[]>;
 
   constructor(cfg: Config, id: string, held: Lease | undefined) {
-    this.label = `CLB ${id}`;
     this.#cfg = cfg;
-    this.#id = id;
     this.#held = held;
-    this.#client = slbOf(cfg);
+    this.#client = new $Slb.default(new $OpenApi.Config({ credential: cfg.credential, regionId: cfg.region, ...TIMEOUTS }));
+    if (id.startsWith('rsp-')) this.#vGroup = id;
+    else this.#lb = id;
+    this.label = this.#vGroup ? `CLB vServer group ${id}` : `CLB ${id}`;
   }
 
   async members(): Promise<Member[]> {
-    const { body } = await this.#client.describeLoadBalancerAttribute(new $Slb.DescribeLoadBalancerAttributeRequest({ regionId: this.#cfg.region, loadBalancerId: this.#id }));
+    const regionId = this.#cfg.region;
+    if (this.#vGroup) {
+      const { body } = await this.#client.describeVServerGroupAttribute(new $Slb.DescribeVServerGroupAttributeRequest({ regionId, VServerGroupId: this.#vGroup }));
+      this.#lb = body?.loadBalancerId;
+      return ecsOnly(body?.backendServers?.backendServer);
+    }
+    const { body } = await this.#client.describeLoadBalancerAttribute(new $Slb.DescribeLoadBalancerAttributeRequest({ regionId, loadBalancerId: this.#lb }));
     return ecsOnly(body?.backendServers?.backendServer);
   }
 
   async othersServing(id: string, members: Member[]): Promise<boolean> {
-    this.#checked ??= this.#checkedListeners();
+    const lb = this.#lb!;
+    this.#checked ??= this.#checkedListeners(lb);
     const listeners = await this.#checked;
-    const normal = await normalOf(this.#client, this.#cfg.region, this.#id);
-    return members.some((m) => m.id !== id && m.weight > 0 && listeners.every((l) => normal.get(`${m.id} ${l}`)));
+    const normal = await normalOf(this.#client, this.#cfg.region, lb);
+    // 默认组的后端端口由监听指定，虚拟服务器组里每台服务器的端口可以不同
+    return members.some((m) => m.id !== id && m.weight > 0 &&
+      listeners.every((l) => normal.get(this.#vGroup ? `${m.id} ${l} ${m.port}` : `${m.id} ${l}`)));
   }
 
   // CLB 改权重是同步的，没有改到一半的条目
   async settle() {}
 
   async setWeight(member: Member, weight: number) {
-    await new $Slb.default(await leasedConfig(this.#cfg, this.#held)).setBackendServers(new $Slb.SetBackendServersRequest({
-      regionId: this.#cfg.region, loadBalancerId: this.#id, backendServers: JSON.stringify([{ ServerId: member.id, Weight: String(weight) }]),
-    }));
+    const client = new $Slb.default(await leasedConfig(this.#cfg, this.#held));
+    const regionId = this.#cfg.region;
+    const server = { ServerId: member.id, Weight: String(weight) };
+    if (this.#vGroup) {
+      await client.setVServerGroupAttribute(new $Slb.SetVServerGroupAttributeRequest({
+        regionId, VServerGroupId: this.#vGroup, backendServers: JSON.stringify([{ ...server, Port: String(member.port), Type: 'ecs' }]),
+      }));
+    } else {
+      await client.setBackendServers(new $Slb.SetBackendServersRequest({ regionId, loadBalancerId: this.#lb, backendServers: JSON.stringify([server]) }));
+    }
   }
 
-  // 用虚拟服务器组、主备服务器组的监听不走默认服务器组
-  async #checkedListeners(): Promise<string[]> {
-    return (await listenersOf(this.#client, this.#cfg.region, this.#id))
-      .filter((l) => carries(l) && checkOn(l) && !l.VServerGroupId && !l.TCPListenerConfig?.masterSlaveServerGroupId && !l.UDPListenerConfig?.masterSlaveServerGroupId)
+  async #checkedListeners(lb: string): Promise<string[]> {
+    const regionId = this.#cfg.region;
+    const listeners = (await listenersOf(this.#client, regionId, lb)).filter(carries);
+    // 用虚拟服务器组、主备服务器组的监听不走默认服务器组
+    if (!this.#vGroup) return listeners
+      .filter((l) => checkOn(l) && !l.VServerGroupId && !l.TCPListenerConfig?.masterSlaveServerGroupId && !l.UDPListenerConfig?.masterSlaveServerGroupId)
       .map((l) => `${l.listenerProtocol} ${l.listenerPort} ${l.backendServerPort}`);
-  }
-}
 
-export class ClbVServerGroup implements Group {
-  readonly label: string;
-  #cfg: Config;
-  #id: string;
-  #held?: Lease;
-  #client: Slb;
-  /** 组所在的 CLB 实例，members 查到 */
-  #lb?: string;
-  #checked?: Promise<string[]>;
-
-  constructor(cfg: Config, id: string, held: Lease | undefined) {
-    this.label = `CLB vServer group ${id}`;
-    this.#cfg = cfg;
-    this.#id = id;
-    this.#held = held;
-    this.#client = slbOf(cfg);
-  }
-
-  async members(): Promise<Member[]> {
-    const { body } = await this.#client.describeVServerGroupAttribute(new $Slb.DescribeVServerGroupAttributeRequest({ regionId: this.#cfg.region, VServerGroupId: this.#id }));
-    this.#lb = body?.loadBalancerId;
-    return ecsOnly(body?.backendServers?.backendServer);
-  }
-
-  // 组里每台服务器的端口可以不同，对号时按各自的端口
-  async othersServing(id: string, members: Member[]): Promise<boolean> {
-    this.#checked ??= this.#checkedListeners();
-    const listeners = await this.#checked;
-    const normal = await normalOf(this.#client, this.#cfg.region, this.#lb!);
-    return members.some((m) => m.id !== id && m.weight > 0 && listeners.every((l) => normal.get(`${m.id} ${l} ${m.port}`)));
-  }
-
-  async settle() {}
-
-  async setWeight(member: Member, weight: number) {
-    await new $Slb.default(await leasedConfig(this.#cfg, this.#held)).setVServerGroupAttribute(new $Slb.SetVServerGroupAttributeRequest({
-      regionId: this.#cfg.region, VServerGroupId: this.#id, backendServers: JSON.stringify([{ ServerId: member.id, Port: String(member.port), Weight: String(weight), Type: 'ecs' }]),
-    }));
-  }
-
-  // 转发到这个组的：监听本身用它，或七层监听上有转发规则用它；规则跟随监听配置（ListenerSync）时健康检查开没开看监听的
-  async #checkedListeners(): Promise<string[]> {
+    // 转发到这个组的：监听本身用它，或七层监听上有转发规则用它；规则跟随监听配置（ListenerSync）时健康检查开没开看监听的
     const checked: string[] = [];
-    for (const l of await listenersOf(this.#client, this.#cfg.region, this.#lb!)) {
-      if (!carries(l)) continue;
-      let on = l.VServerGroupId === this.#id && checkOn(l);
+    for (const l of listeners) {
+      let on = l.VServerGroupId === this.#vGroup && checkOn(l);
       if (!on && (l.listenerProtocol === 'http' || l.listenerProtocol === 'https')) {
-        const { body } = await this.#client.describeRules(new $Slb.DescribeRulesRequest({ regionId: this.#cfg.region, loadBalancerId: this.#lb, listenerPort: l.listenerPort, listenerProtocol: l.listenerProtocol }));
-        on = (body?.rules?.rule ?? []).some((r) => r.VServerGroupId === this.#id && (r.listenerSync === 'off' ? r.healthCheck === 'on' : checkOn(l)));
+        const { body } = await this.#client.describeRules(new $Slb.DescribeRulesRequest({ regionId, loadBalancerId: lb, listenerPort: l.listenerPort, listenerProtocol: l.listenerProtocol }));
+        on = (body?.rules?.rule ?? []).some((r) => r.VServerGroupId === this.#vGroup && (r.listenerSync === 'off' ? r.healthCheck === 'on' : checkOn(l)));
       }
       if (on) checked.push(`${l.listenerProtocol} ${l.listenerPort}`);
     }

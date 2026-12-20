@@ -20,8 +20,12 @@ export async function collect<T>(page: (nextToken: string | undefined) => Promis
  * 改动前查一遍租约：takeOut 等别的服务器接流量最多要等 5 分钟，足够把租约等没。
  * 凭证先取到手、再交给这一次的客户端，SDK 就不会在查完租约之后又去刷一次：刷新要走网络，连接、读取超时管不到它，会把租约剩下的余量耗掉
  */
-export async function leasedConfig({ credential, region }: Config, held: Lease | undefined): Promise<$OpenApi.Config> {
+export async function leasedCredentials(credential: Config['credential'], held: Lease | undefined) {
   const { accessKeyId, accessKeySecret, securityToken } = await credential.getCredential();
   held?.check();
-  return new $OpenApi.Config({ accessKeyId, accessKeySecret, securityToken, regionId: region, ...TIMEOUTS });
+  return { accessKeyId, accessKeySecret, securityToken };
+}
+
+export async function leasedConfig({ credential, region }: Config, held: Lease | undefined): Promise<$OpenApi.Config> {
+  return new $OpenApi.Config({ ...await leasedCredentials(credential, held), regionId: region, ...TIMEOUTS });
 }

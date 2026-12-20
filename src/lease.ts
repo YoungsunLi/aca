@@ -61,7 +61,7 @@ export async function targetLease(cfg: Config, what: string, { names = [], serve
   };
 }
 
-const release = async (held: Lease[]) => { for (const l of held) await l.release(); };
+const release = async (held: Lease[]) => { await Promise.all(held.map((l) => l.release())); };
 
 async function acquire(cfg: Config, scope: string, what: string, shared: boolean): Promise<Lease> {
   const prefix = `${cfg.oss.prefix ?? ''}lease/${cfg.region}/${scope}/`;

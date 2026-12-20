@@ -4,7 +4,7 @@ import $OpenApi from '@alicloud/openapi-client';
 import { RuntimeOptions } from '@darabonba/typescript';
 import { type Config, instanceId } from './config.ts';
 import type { Lease } from './lease.ts';
-import { collect } from './openapi.ts';
+import { collect, leasedCredentials } from './openapi.ts';
 
 /** osType 是 windows 或 linux */
 export type Instance = { id: string; name: string; status: string; os: string; osType: string; publicIp: string; privateIp: string };
@@ -137,16 +137,11 @@ export class Ecs {
     return body.webSocketUrl;
   }
 
-  /**
-   * instance 可以是实例 ID，也可以是配置里的别名。
-   * 发命令前查一遍租约；凭证先取到手再交给这一次的客户端，SDK 就不会在查完之后又去刷一次：
-   * 刷新要走网络、超时管不到它，命令就可能在别人接手租约之后才发出去
-   */
+  /** instance 可以是实例 ID，也可以是配置里的别名。 */
   async runPowerShell(instance: string, script: string | PowerShellCommand, timeoutSec: number): Promise<RunResult> {
     const { commandContent } = typeof script === 'string' ? preparePowerShell(script) : script;
-    const { accessKeyId, accessKeySecret, securityToken } = await this.#credential.getCredential();
-    this.#held?.check();
-    const client = new $Ecs.default(new $OpenApi.Config({ accessKeyId, accessKeySecret, securityToken, endpoint: `ecs.${this.#region}.aliyuncs.com` }));
+    const keys = await leasedCredentials(this.#credential, this.#held);
+    const client = new $Ecs.default(new $OpenApi.Config({ ...keys, endpoint: `ecs.${this.#region}.aliyuncs.com` }));
     const { body } = await client.runCommand(new $Ecs.RunCommandRequest({
       regionId: this.#region,
       name: COMMAND_NAME,
