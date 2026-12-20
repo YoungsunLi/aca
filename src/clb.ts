@@ -3,10 +3,11 @@ import $Slb from '@alicloud/slb20140515';
 import type { Config } from './config.ts';
 import type { Group, Member } from './lb.ts';
 import type { Lease } from './lease.ts';
-import { collect, leasedConfig, TIMEOUTS } from './openapi.ts';
+import { collect, leasedConfig, listenerChecks, TIMEOUTS } from './openapi.ts';
 
 type Slb = InstanceType<typeof $Slb.default>;
 type Listener = $Slb.DescribeLoadBalancerListenersResponseBodyListeners;
+const checkRules = listenerChecks(3000, 60_000);
 
 // 健康状态 unavailable 既可能是没开检查，也可能是还没查完，开没开得看监听配置
 const listenersOf = (client: Slb, region: string, lb: string) => collect(async (nextToken) => {
@@ -102,14 +103,16 @@ export class ClbGroup implements Group {
 
     // 转发到这个组的：监听本身用它，或七层监听上有转发规则用它；规则跟随监听配置（ListenerSync）时健康检查开没开看监听的
     const checked: string[] = [];
-    for (const l of listeners) {
-      let on = l.VServerGroupId === this.#vGroup && checkOn(l);
+    await checkRules(listeners, async (l, beforeRequest) => {
+      const enabled = checkOn(l);
+      let on = l.VServerGroupId === this.#vGroup && enabled;
       if (!on && (l.listenerProtocol === 'http' || l.listenerProtocol === 'https')) {
+        await beforeRequest();
         const { body } = await this.#client.describeRules(new $Slb.DescribeRulesRequest({ regionId, loadBalancerId: lb, listenerPort: l.listenerPort, listenerProtocol: l.listenerProtocol }));
-        on = (body?.rules?.rule ?? []).some((r) => r.VServerGroupId === this.#vGroup && (r.listenerSync === 'off' ? r.healthCheck === 'on' : checkOn(l)));
+        on = (body?.rules?.rule ?? []).some((r) => r.VServerGroupId === this.#vGroup && (r.listenerSync === 'off' ? r.healthCheck === 'on' : enabled));
       }
       if (on) checked.push(`${l.listenerProtocol} ${l.listenerPort}`);
-    }
+    });
     return checked;
   }
 }

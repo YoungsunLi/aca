@@ -1,9 +1,38 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import $OpenApi from '@alicloud/openapi-client';
 import type { Config } from './config.ts';
 import type { Lease } from './lease.ts';
 
 // SetBackendServers 实测要两三秒才返回，SDK 默认 3 秒没收到数据就报超时（报的是 ConnectTimeout），这时权重多半已经改了
 export const TIMEOUTS = { connectTimeout: 30_000, readTimeout: 30_000 };
+
+// 翻页和摘出服务器后的复查都占同一份接口配额，只限并发数仍可能触发限流。
+export function listenerChecks(count: number, windowMs: number) {
+  const starts: number[] = [];
+  return async <T>(listeners: T[], check: (listener: T, beforeRequest: () => Promise<void>) => Promise<void>) => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function beforeRequest() {
+      signal.throwIfAborted();
+      while (starts.length === count) {
+        const wait = starts[0] + windowMs - performance.now();
+        if (wait > 0) await sleep(Math.ceil(wait), undefined, { signal });
+        else starts.shift();
+      }
+      starts.push(performance.now());
+    }
+
+    const batch = 5;
+    try {
+      for (let i = 0; i < listeners.length; i += batch) {
+        await Promise.all(listeners.slice(i, i + batch).map((l) => check(l, beforeRequest)));
+      }
+    } finally {
+      // 复查失败时 aca 要立即放回服务器，其他监听没必要再等配额或翻页。
+      controller.abort();
+    }
+  };
+}
 
 export async function collect<T>(page: (nextToken: string | undefined) => Promise<{ items?: T[]; nextToken?: string }>): Promise<T[]> {
   const all: T[] = [];
