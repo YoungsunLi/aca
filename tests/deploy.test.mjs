@@ -23,7 +23,7 @@ function fixture(t) {
     const script = `
       $ErrorActionPreference = 'Stop'
       $env:TEMP = $PWD.Path
-      ${renderBare('inspect', {}, ['target', 'changes', 'after', 'release'])}
+      ${renderBare('inspect', {}, ['target', 'hash', 'changes', 'after', 'release'])}
       function Get-Website { @{ name = 'site'; physicalPath = (Join-Path $PWD 'site') } }
       function Get-WebApplication {}
       function Lock-AcaTarget {}

@@ -12,6 +12,7 @@ export type ReplaceOptions = { check?: boolean; force?: boolean };
 
 // 剩不到 30 天就报：留出买证书、逐台换的时间
 const WARN_DAYS = 30;
+const CERT_LIBS = ['tls', 'certcommon'];
 const ROW = /^(.+?)\t(\S+)\t(?:([0-9A-F]{40})\t(\S+)\t(-?\d+)\t(.*?)\t(True|False)|ERROR\t(.*))$/;
 
 // 查和换都覆盖登记站点所在服务器上的所有站点：没登记的站点一样在用这些证书
@@ -21,7 +22,7 @@ export async function checkCerts(cfg: Config): Promise<{ checks: CertCheck[]; fa
   const instances = certInstances(cfg);
   const checks: CertCheck[] = [];
   const failures: string[] = [];
-  const results = await queryServers(cfg, instances, renderScript('certs', {}, ['tls', 'certcommon']), 300);
+  const results = await queryServers(cfg, instances, renderScript('certs', {}, CERT_LIBS), 300);
   for (const [i, r] of results.entries()) {
     const instance = instances[i];
     if (r instanceof Error || r.status !== 'Success') {
@@ -75,7 +76,7 @@ export async function* replaceCert(cfg: Config, source: CertSource, { check = fa
         URL: pfx ? await pfx.sign(300) : '', KEY: pfx?.key ?? '',
         PASSWORD: source.kind === 'pfx' ? source.password : '', THUMBPRINT: source.kind === 'thumbprint' ? source.thumbprint : '',
         CHECK_ONLY: String(check), FORCE: String(force), TIMEOUT: String(timeout),
-      }, ['tls', 'certcommon']);
+      }, [...CERT_LIBS, 'lock']);
       // 换到一半被 aca reboot 打断，这台服务器就换不回旧证书
       const held = check ? undefined : await targetLease(cfg, 'certs replace', { servers: [name] });
       let r: RunResult;

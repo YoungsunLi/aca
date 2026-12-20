@@ -8,7 +8,7 @@ import { getSite, getTarget, loadConfig, relativePath, targetVars } from './conf
 import type { DeployOptions } from './deploy.ts';
 import type { Assistant, RunResult } from './ecs.ts';
 import type { LogOptions, Tail } from './logs.ts';
-import { renderBare, renderScript, targetLibs } from './ps.ts';
+import { renderBare, renderScript, stateLibs } from './ps.ts';
 import type { Saved } from './pull.ts';
 import type { RdpOptions } from './rdp.ts';
 
@@ -145,7 +145,7 @@ program.command('status [target]').description('Show what each server is running
       return;
     }
     const target = getTarget(cfg, name);
-    const script = renderScript('status', targetVars(name, target), [...targetLibs(cfg, name), 'inspect', 'newest', 'tls', 'state']);
+    const script = renderScript('status', targetVars(name, target), stateLibs(cfg, name));
     const { instances } = target;
     const { queryServers } = await import('./ecs.ts');
     const results = await queryServers(cfg, instances, script, 120 + HOME_WAIT);

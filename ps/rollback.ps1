@@ -1,9 +1,6 @@
 $deploys = @('__DEPLOYS__' -split "`n")
 $name = '__NAME__'
-$dir = '__DIR__'
-$web = if ($dir) { $null } else { Get-AcaSite $name }
-$root = if ($dir) { Get-AcaServiceRoot $name $dir } else { Get-AcaRoot $web }
-$base = Get-AcaBase $web $root
+$web, $root, $base = Get-AcaTarget $name '__DIR__'
 
 $locks = @(Lock-AcaTarget $web $base)
 try {

@@ -1,3 +1,3 @@
-$web = Get-AcaSite '__SITE__'
-$log = "$(Get-AcaBase $web (Get-AcaRoot $web)).aca-log.txt"
+$null, $null, $base = Get-AcaTarget '__SITE__' ''
+$log = "$base.aca-log.txt"
 if (Test-Path -LiteralPath $log) { Get-Content -LiteralPath $log | Select-Object -Last 1 }

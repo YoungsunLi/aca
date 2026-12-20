@@ -1,6 +1,6 @@
 import { type Config, getTarget, instanceId } from './config.ts';
 import { CommandTooLong, Ecs, inParallel, type RunResult } from './ecs.ts';
-import { renderScript, targetLibs } from './ps.ts';
+import { renderScript, stateLibs } from './ps.ts';
 
 /** 站点的状态要请求首页，卡住时最多等这么多秒：http 读响应 60 秒，跳到 https 再握手 10 秒、读 60 秒 */
 export const HOME_WAIT = 130;
@@ -35,7 +35,7 @@ export async function onServer(cfg: Config, ecs: Ecs, instance: string, names: s
   });
   const sites = names.filter((name) => Object.hasOwn(cfg.sites, name)).length;
   // 一台服务器查不了（比如关着机）不耽误看别的
-  const r = await ecs.runPowerShell(instance, renderScript('overview', { TARGETS: lines.join('\n'), FILES: String(files) }, [...targetLibs(cfg, ...names), 'inspect', 'newest', 'tls', 'state']), 300 + HOME_WAIT * sites).catch((e: Error) => e);
+  const r = await ecs.runPowerShell(instance, renderScript('overview', { TARGETS: lines.join('\n'), FILES: String(files) }, stateLibs(cfg, ...names)), 300 + HOME_WAIT * sites).catch((e: Error) => e);
   // 合并同一台服务器的目标后，命令或输出可能超过云助手上限。
   if (names.length > 1 && (r instanceof Error ? r instanceof CommandTooLong : r.status === 'Success' && r.dropped)) {
     const mid = Math.floor(names.length / 2);

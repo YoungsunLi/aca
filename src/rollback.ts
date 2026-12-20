@@ -39,7 +39,7 @@ export async function planRollback(cfg: Config, name: string, deployId?: string)
   const steps = histories.map(({ instance, backups }) => {
     const undo = backups.filter((b) => b.deployId >= since);
     const command = undo.length ? preparePowerShell(
-      renderScript('rollback', { ...vars, DEPLOYS: undo.map((b) => b.deployId).join('\n') }, [...libs, 'release', 'tls']),
+      renderScript('rollback', { ...vars, DEPLOYS: undo.map((b) => b.deployId).join('\n') }, [...libs, 'lock', 'release', 'tls']),
       `; too many deploys to roll back at once on ${instance}`,
     ) : undefined;
     return { name: instance, backups, undo, command };

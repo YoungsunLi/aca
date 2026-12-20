@@ -1,7 +1,6 @@
 # 站点下的应用连站点的锁一起拿：发站点要停站点，站点下的应用跟着停。调用方在 finally 里逐个 Close。
-# 服务器上那把共享着拿：aca reboot 独占它，发布、回退到一半不能被重启打断，不管是哪份配置发的
 function Lock-AcaTarget($web, $base) {
-  Lock-Aca (Join-Path $env:ProgramData 'aca-server') -shared $true
+  Lock-Aca $acaServerLock -shared $true
   if ($web.SiteRoot) { Lock-Aca $web.SiteRoot }
   Lock-Aca $base
 }

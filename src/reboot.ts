@@ -70,7 +70,7 @@ async function rebootOne(cfg: Config, name: string, check: boolean) {
     }
     // 重启命令发出去之后出的错都留在负载均衡外，等人确认：说不准它重启了没有、恢复了没有
     try {
-      const r = await ecs.runPowerShell(name, renderScript('reboot', {}), 60).catch((e: Error) => e);
+      const r = await ecs.runPowerShell(name, renderScript('reboot', {}, ['lock']), 60).catch((e: Error) => e);
       // 没拿到结果的命令可能晚些才执行，当它在重启、接着等，租约不放
       if (r instanceof Error) console.error(`WARN: got no result from the restart command, so aca waits to see whether ${name} restarts: ${r.message.split('\n')[0]}`);
       // 云助手客户端看的是退出码 3010，这里也只认它，不看执行状态

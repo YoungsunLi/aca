@@ -62,16 +62,16 @@ export async function* deploy(cfg: Config, name: string, path: string | undefine
       ...targetVars(name, target), WORK: `aca-${deployId}-${randomBytes(4).toString('hex')}`,
       DEPLOY_ID: deployId, SHA256: pkg.sha256, FORCE: String(force), CHECK_ONLY: String(check),
     };
-    const libs = targetLibs(cfg, name);
+    const libs = [...targetLibs(cfg, name), 'hash'];
     const inspection = [...libs, 'inspect', 'changes', ...target.kind === 'site' ? ['tls'] : []];
     // --check 不执行发布脚本，但只有这条命令带 -m，说明太长也要在预检查时拦下
     const command = preparePowerShell(
-      renderScript('deploy', { ...vars, PACKAGE: pkg.id, MESSAGE: message, KEEP: String(keep) }, [...inspection, 'release']),
+      renderScript('deploy', { ...vars, PACKAGE: pkg.id, MESSAGE: message, KEEP: String(keep) }, [...inspection, 'lock', 'release']),
       message ? '; shorten -m' : '',
     );
     // 下载解压和预检查的几步各自一条命令，合在一起超出 RunCommand 的 24 KB；签名 URL 和 exclude 长度不定，只有下载那条带它们
     const scripts = [
-      renderScript('fetch', { ...vars, URL: await signForEcs(cfg, object, timeout), EXCLUDE: exclude.join('\n') }, ['target', 'inspect']),
+      renderScript('fetch', { ...vars, URL: await signForEcs(cfg, object, timeout), EXCLUDE: exclude.join('\n') }, ['hash']),
       renderScript('check', vars, [...inspection, 'after']),
       renderScript('analyze', { ...vars, OVERWRITE_CONFIG: String(overwriteConfig) }, [...libs, 'config']),
       renderScript('refs', vars, [...libs, 'after']),
@@ -125,8 +125,9 @@ async function uploadLocal(cfg: Config, ecs: Ecs, path: string, exclude: string[
 // 锚定整行前缀，-m 里写什么都伪造不出成功记录
 async function assertStaged(cfg: Config, ecs: Ecs, stage: string, id?: string): Promise<Package> {
   let staged: Package | undefined;
+  const command = preparePowerShell(renderScript('lastdeploy', { SITE: stage }, targetLibs(cfg, stage)));
   for (const name of getSite(cfg, stage).instances) {
-    const r = await ecs.runPowerShell(name, renderScript('lastdeploy', { SITE: stage }, [...targetLibs(cfg, stage), 'inspect']), 60);
+    const r = await ecs.runPowerShell(name, command, 60);
     if (r.status !== 'Success') throw new Error(`Failed to read the deploy log of stage site ${stage} (${name}): ${r.output.trim() || r.error}`);
     const last = r.output.trim();
     const m = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \| deploy \S+ \| pkg=([0-9a-f]+) \| sha256=([0-9a-f]{64}) \| /.exec(last);

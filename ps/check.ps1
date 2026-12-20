@@ -1,5 +1,4 @@
 $name = '__NAME__'
-$dir = '__DIR__'
 $checkOnly = '__CHECK_ONLY__' -eq 'true'
 $force = '__FORCE__' -eq 'true'
 $work = Join-Path $env:TEMP '__WORK__'
@@ -102,9 +101,7 @@ function Invoke-AcaCoreCheck($web, $name, $root, $new, $exclude, $work) {
 $passed = $false
 try {
   # 包已经由 fetch 解开，找不到目标时也要删掉它
-  $web = if ($dir) { $null } else { Get-AcaSite $name }
-  $root = if ($dir) { Get-AcaServiceRoot $name $dir } else { Get-AcaRoot $web }
-  $base = Get-AcaBase $web $root
+  $web, $root, $base = Get-AcaTarget $name '__DIR__'
   $label = if ($web) { 'home' } else { 'service' }
   $changes = Get-AcaChanges $root $new $exclude
   $excluded = $changes.Excluded
