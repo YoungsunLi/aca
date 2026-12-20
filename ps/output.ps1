@@ -10,7 +10,7 @@ try {
   try {
     # Windows PowerShell 默认只用 SSL 3.0 和 TLS 1.0，bucket 可以设成只收 TLS 1.2
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    Send-AcaEncrypted (New-Object IO.MemoryStream(, [Text.Encoding]::UTF8.GetBytes($acaOut.ToString()))) '__URL__' '__KEY__' '__IV__'
+    Send-AcaText $acaOut.ToString()
   } catch {
     'ERROR: could not save the output: ' + $_.Exception.Message
     if (-not $acaErr) { exit 1 }

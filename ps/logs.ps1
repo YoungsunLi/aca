@@ -92,4 +92,4 @@ if ($names) { "Log files in $dir, times in UTC: $($names -join ', ')" }
 else { 'No log lines' + $(if ($since -or $until) { ' in the time range' }) + " in $dir" }
 if (($since -or $until) -and -not $left) { "Showing the last $tail lines in the time range; there may be earlier ones, raise -n to see them" }
 # 几百行就超过云助手的输出上限，经 OSS 回本机
-Send-AcaEncrypted (New-Object IO.MemoryStream(, [Text.Encoding]::UTF8.GetBytes($chunks -join ''))) '__URL__' '__KEY__' '__IV__'
+Send-AcaText ($chunks -join '')

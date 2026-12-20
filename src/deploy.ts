@@ -1,15 +1,16 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createReadStream, createWriteStream, rmSync, statSync } from 'node:fs';
-import { copyFile, readdir, readFile, stat } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { ZipArchive } from 'archiver';
 import { type Config, getSite, getTarget, targetVars } from './config.ts';
 import { Ecs, inParallel, preparePowerShell, type RunResult } from './ecs.ts';
 import { lbOf, outOfLb } from './lb.ts';
 import { targetLease } from './lease.ts';
-import { exists, policyIsPublic, readableWithoutCredentials, signForEcs, upload } from './oss.ts';
+import { exists, policyIsPublic, readableWithoutCredentials, sha256Stream, signForEcs, upload } from './oss.ts';
 import { renderScript, targetLibs } from './ps.ts';
 
 export type DeployOptions = { check?: boolean; message?: string; force?: boolean; skipStage?: boolean; fromStage?: boolean };
@@ -98,17 +99,18 @@ export async function* deploy(cfg: Config, name: string, path: string | undefine
   }
 }
 
-// 先把目录或 zip 定格成临时文件再算哈希、核对、上传：构建可能同时在改写它们，
+// 写临时文件时算哈希，再上传这份快照：构建可能同时在改写目录或 zip，
 // 上传的字节要是和按哈希起的名字对不上，就会顶掉 OSS 上预发布站那份同名的包
 async function uploadLocal(cfg: Config, ecs: Ecs, path: string, exclude: string[], stage: string | undefined): Promise<Package> {
   const isDir = statSync(path).isDirectory();
   if (!isDir && !path.toLowerCase().endsWith('.zip')) throw new Error(`${path} is neither a directory nor a .zip file`);
   const zip = join(tmpdir(), `aca-${randomBytes(8).toString('hex')}.zip`);
   try {
-    if (isDir) await zipDir(path, zip);
-    else await copyFile(path, zip);
-    const hash = createHash('sha256');
-    for await (const chunk of createReadStream(zip)) hash.update(chunk as Buffer);
+    // zip 里存本地时间，否则服务器上解出来的文件时间会差一个时区
+    const source = isDir ? new ZipArchive({ zlib: { level: 6 }, forceLocalTime: true }) : createReadStream(path);
+    if (source instanceof ZipArchive) appendFiles(source, path).catch((e: Error) => source.destroy(e));
+    const { hash, stream } = sha256Stream();
+    await pipeline(source, stream, createWriteStream(zip, { mode: 0o600 }));
     const sha256 = hash.digest('hex');
     const id = packageId(sha256, exclude);
     if (stage) await assertStaged(cfg, ecs, stage, id);
@@ -138,23 +140,17 @@ async function assertStaged(cfg: Config, ecs: Ecs, stage: string, id?: string): 
 }
 
 // 按名字排序：同一目录打出的 zip 要逐字节相同，包 ID 才对得上预发布站。等 archiver 写完一个条目再读下一个文件，内存里只有一个文件
-async function zipDir(dir: string, out: string) {
-  // zip 里存本地时间，否则服务器上解出来的文件时间会差一个时区，对不上本地编译时间
-  const archive = new ZipArchive({ zlib: { level: 6 }, forceLocalTime: true });
-  const closed = new Promise<void>((resolve, reject) => {
-    archive.on('error', reject);
-    archive.pipe(createWriteStream(out).on('close', resolve).on('error', reject));
-  });
-  closed.catch(() => {});
-  // 这里不用同步 fs：网络盘上枚举或读一个大文件会把事件循环堵死，租约就续不上了
+async function appendFiles(archive: ZipArchive, dir: string) {
+  // 网络盘上枚举或读一个大文件时不能堵住事件循环，否则租约续不上
   for (const rel of (await readdir(dir, { recursive: true, encoding: 'utf8' })).sort()) {
     const full = join(dir, rel);
     const info = await stat(full);
     if (info.isDirectory()) continue;
+    const bytes = await readFile(full);
+    if (archive.destroyed) return;
     const written = once(archive, 'entry');
-    archive.append(await readFile(full), { name: rel.replaceAll('\\', '/'), date: info.mtime });
+    archive.append(bytes, { name: rel.replaceAll('\\', '/'), date: info.mtime });
     await written;
   }
   await archive.finalize();
-  await closed;
 }
