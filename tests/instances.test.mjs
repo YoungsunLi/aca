@@ -8,6 +8,7 @@ import { discover } from '../dist/discover.js';
 import { Ecs, preparePowerShell } from '../dist/ecs.js';
 import { overview } from '../dist/overview.js';
 import { reboot } from '../dist/reboot.js';
+import { planRollback } from '../dist/rollback.js';
 
 function fixture(t, output) {
   const cfg = {
@@ -53,6 +54,21 @@ test('reboot rejects repeated or malformed IDs before checking the first server'
   await assert.rejects(reboot(cfg, ['web', 'i-1'], true), /i-1 more than once/);
   await assert.rejects(reboot(cfg, ['web', 'mi-2 '], true), /neither an instance ID/);
   assert.equal(run.mock.callCount(), 0);
+});
+
+test('rollback lists backups together but plans in server order, skipping servers without the latest deploy', async (t) => {
+  const { cfg, run } = fixture(t);
+  cfg.sites.a.instances.push('i-2');
+  run.mock.mockImplementation(async (instance) => {
+    if (instance === 'web') {
+      await Promise.resolve();
+      assert.equal(run.mock.callCount(), 2);
+    }
+    const day = instance === 'web' ? '01' : '02';
+    return { status: 'Success', dropped: 0, output: `202601${day}T000000Z|1|0|32|` };
+  });
+  const { steps } = await planRollback(cfg, 'a');
+  assert.deepEqual(steps.map(({ name, undo }) => [name, undo.length]), [['web', 0], ['i-2', 1]]);
 });
 
 test('discover queries an explicit instance once without listing the region', async (t) => {

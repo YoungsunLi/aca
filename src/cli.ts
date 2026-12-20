@@ -19,7 +19,8 @@ program.command('instances').description('List ECS instances in the configured r
   .option('--managed', 'list Cloud Assistant managed instances instead of ECS instances')
   .action(async ({ managed }: { managed?: boolean }) => {
     const { Ecs } = await import('./ecs.ts');
-    const ecs = new Ecs(loadConfig());
+    const cfg = loadConfig();
+    const ecs = new Ecs(cfg);
     if (managed) {
       const list = await ecs.listManagedInstances();
       console.log('InstanceId\tName\tHostname\tOS\tCloudAssistant\tAgentVersion');
@@ -29,12 +30,13 @@ program.command('instances').description('List ECS instances in the configured r
       }
       return;
     }
-    const list = await ecs.listInstances();
+    await cfg.credential.getCredential();
+    let [list, assistant] = await Promise.all([ecs.listInstances(), ecs.assistantStatus().catch((e: Error) => e)]);
     // 这一列另要 ecs:DescribeCloudAssistantStatus，AccessKey 没给它时照样列出实例
-    const assistant = await ecs.assistantStatus().catch((e: Error) => {
-      console.error(`WARN: could not read the Cloud Assistant status, which needs ecs:DescribeCloudAssistantStatus: ${e.message.split('\n')[0]}`);
-      return new Map<string, Assistant>();
-    });
+    if (assistant instanceof Error) {
+      console.error(`WARN: could not read the Cloud Assistant status, which needs ecs:DescribeCloudAssistantStatus: ${assistant.message.split('\n')[0]}`);
+      assistant = new Map<string, Assistant>();
+    }
     console.log(['InstanceId', 'Status', 'PublicIp', 'PrivateIp', 'Name', 'OS', 'CloudAssistant'].join('\t'));
     for (const i of list) {
       const a = assistant.get(i.id);
