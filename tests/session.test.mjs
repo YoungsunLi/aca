@@ -197,6 +197,23 @@ test('detects a client disconnect while its cloud session is still opening', asy
   assert.equal(f.tunnel.hasClient(), true);
 });
 
+for (const [reason, reply, expectHint] of [['ShellExited', '', true], ['ShellExited', 'data', false], ['Timeout', '', false]]) {
+  test(`RDP port hint: ${reason} ${reply ? 'after' : 'before'} the first reply`, async (t) => {
+    const f = await fixture(t);
+    const warn = t.mock.method(console, 'error', () => {});
+    const client = await f.connect();
+    const session = await f.session();
+    f.ready(session);
+    if (reply) session.ws.send(frame(1, Buffer.from(reply), 0, 1));
+    session.ws.send(frame(5, Buffer.from(`\x05${reason}`)));
+    client.resume();
+    await until(() => client.destroyed);
+    const [message] = warn.mock.calls[0].arguments;
+    assert.ok(message.includes(reason), message);
+    assert.equal(message.includes('3389'), expectHint, message);
+  });
+}
+
 test('reports a slow API failure but ignores a rejection after closing', async (t) => {
   const api = Promise.withResolvers();
   const started = Promise.withResolvers();
