@@ -58,16 +58,8 @@ export function loadConfig(): Config {
   if (!existsSync(file)) throw new Error(`Config file not found: ${file}`);
 
   const { region, oss, instances = {}, sites = {}, services = {} } = JSON.parse(readFileSync(file, 'utf8'));
-  if (!region || !oss?.bucket) throw new Error(`${file}: region and oss.bucket are required`);
-  // 兼容控制台里 oss://bucket/ 的写法
-  oss.bucket = oss.bucket.replace(/^oss:\/\/|\/$/g, '');
-  const { cname } = oss;
-  const domain = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/i;
-  if (cname !== undefined && (typeof cname !== 'string' || cname.length > 253 || !domain.test(cname))) {
-    throw new Error(`${file}: oss.cname must be a domain name like files.example.com, without a protocol or path`);
-  }
-  // OSS 对象名没有前导斜杠，SDK 写的时候会去掉、列举的时候不会，两边对不上租约就形同虚设
-  if (oss.prefix) oss.prefix = oss.prefix.replace(/^\/+/, '');
+  if (!region) throw new Error(`${file}: region is required`);
+  if (oss !== undefined) checkOss(file, oss);
   for (const [name, site] of Object.entries<Site>(sites)) {
     // 服务器上按第一个 / 拆出站点和应用路径，空的一段找不到东西
     if (name.split('/').some((part) => !part)) throw new Error(`${file}: site "${name}" has an empty part; an IIS application is written as <site>/<path>, like Default Web Site/api`);
@@ -96,7 +88,29 @@ export function loadConfig(): Config {
       throw new Error(`${file}: site "${name}" and its stage site "${site.stage}" have different exclude lists`);
     }
   }
-  return { region, oss, instances, sites, services, credential: newCredential() };
+  return {
+    region, instances, sites, services, credential: newCredential(),
+    // 不能只看命令名：比如 run 加了 -o 才需要 OSS。
+    get oss() {
+      if (!oss) throw new Error(`${file}: this command requires oss.bucket`);
+      return oss;
+    },
+  };
+}
+
+function checkOss(file: string, oss: Config['oss']) {
+  // 兼容控制台里 oss://bucket/ 的写法
+  const raw = oss?.bucket;
+  const bucket = typeof raw === 'string' && raw.replace(/^oss:\/\/|\/$/g, '');
+  if (!bucket) throw new Error(`${file}: oss.bucket is required`);
+  oss.bucket = bucket;
+  const { cname } = oss;
+  const domain = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/i;
+  if (cname !== undefined && (typeof cname !== 'string' || cname.length > 253 || !domain.test(cname))) {
+    throw new Error(`${file}: oss.cname must be a domain name like files.example.com, without a protocol or path`);
+  }
+  // OSS 对象名没有前导斜杠，SDK 写的时候会去掉、列举的时候不会，两边对不上租约就形同虚设
+  if (oss.prefix) oss.prefix = oss.prefix.replace(/^\/+/, '');
 }
 
 /**
