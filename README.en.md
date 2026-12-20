@@ -10,7 +10,11 @@
 
 </div>
 
-Deploy IIS sites and Windows services to Windows ECS instances automatically, roll them back, run PowerShell, open a remote desktop, and check or replace SSL certificates.
+Deploy IIS sites and Windows services to Windows ECS instances automatically, roll them back, run PowerShell, and check or replace SSL certificates.
+
+> **[Use Remote Desktop through Alibaba Cloud even without a cloud server](#remote-desktop)**
+>
+> Once your development machine at home is registered with Cloud Assistant and has Remote Desktop enabled, give it the alias `home`. When you're away, run `aca rdp home` to pick up the conversation with your AI coding agent, review the changes and run tests. You don't need a public IP or a relay server of your own, and you don't have to expose port 3389 to the internet.
 
 - **Nothing else to install and no ports to open on ECS**: aca uses the preinstalled [Cloud Assistant](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-10) client.
 - **One command deploys every server**: aca goes one server at a time: it stops the site or service, backs up, copies over, starts and checks it, and stops at the first failure; with a load balancer (CLB, ALB or NLB), it takes the server out first and puts it back after.
@@ -18,7 +22,6 @@ Deploy IIS sites and Windows services to Windows ECS instances automatically, ro
 - **.NET Framework projects keep the server's own `web.config`**: aca leaves connection strings and other per-server values alone and merges in only what the build decides, such as binding redirects.
 - **You can roll back a bad deploy**: aca backs up the files every deploy overwrites, and one `aca rollback` can undo several deploys.
 - **Troubleshoot without logging on to the servers**: use `aca logs` and `aca events` to fetch a site's IIS log and related Windows events from every server at once, and `aca diff` to find which server's files differ.
-- **Open a remote desktop**: `aca rdp <server>` opens one through Cloud Assistant Session Manager, with no public IP and no security group rule opening port 3389.
 - **Check and replace SSL certificates**: use `aca certs` to see the certificate each server actually serves in a handshake and the days it has left, and `aca certs replace` to switch certificates in bulk; aca does a handshake on the server itself afterwards and switches back to the old certificate if anything is wrong.
 - **Comes with an Agent Skill**: tell Claude Code, Codex or another AI agent "deploy MyApp to the test site", and it runs `--check` first, shows you the result and deploys after you confirm; ask it to "give every server a health check", and it can use `aca run` to find out what fills the disks, whether the databases are being backed up, how long since the last patch, which ports are listening and more.
 
@@ -28,10 +31,11 @@ Deploy IIS sites and Windows services to Windows ECS instances automatically, ro
 ## Contents
 
 - [Install](#install)
+- [Remote Desktop](#remote-desktop): [`aca rdp`](#aca-rdp)
 - [Configuration](#configuration): [Applications under a site](#applications-under-a-site), [Credentials and permissions](#credentials-and-permissions)
 - [Constraints](#constraints)
 - [Commands](#commands)
-  - [`aca run`](#aca-run), [`aca rdp`](#aca-rdp), [`aca diff`](#aca-diff)
+  - [`aca run`](#aca-run), [`aca diff`](#aca-diff)
   - [`aca deploy`](#aca-deploy): [Pre-check](#pre-check), [Environment config](#environment-config), [Load balancer](#load-balancer), [After a failed deploy](#after-a-failed-deploy)
   - [`aca reboot`](#aca-reboot), [`aca certs`](#aca-certs), [`aca certs replace`](#aca-certs-replace)
 - [Disclaimer](#disclaimer)
@@ -46,6 +50,35 @@ aca skill install  # the skill for Claude Code and Codex; run it again after upg
 ```
 
 Other AI agents that support the open Agent Skills standard can install it with `npx skills add YoungsunLi/aca -g`, which asks which AI agents to install it for; it installs the latest skill on GitHub, which may not match your aca version.
+
+## Remote Desktop
+
+Use `aca rdp` to connect to ECS instances or to machines registered with Cloud Assistant, such as a development machine, a test VM on your office network or a server on another cloud. The Cloud Assistant client initiates the connection to Alibaba Cloud, and aca uses [Session Manager](https://www.alibabacloud.com/help/en/ecs/user-guide/connect-to-an-instance-by-using-session-manager-2/) to forward your local RDP connection to port 3389 on the remote machine.
+
+- **Requirements**: the remote machine must support [Windows Remote Desktop hosting](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access). Outside ECS, it must also meet the [Cloud Assistant managed instance requirements](https://www.alibabacloud.com/help/en/ecs/user-guide/manage-servers-that-are-not-provided-by-alibaba-cloud). Session Manager requires version 2.1.3.256 or later of the Cloud Assistant client for Windows.
+- **Cost**: Alibaba Cloud doesn't charge for managed instances or Session Manager. You don't need to configure OSS for Remote Desktop.
+- **Best for**: text-heavy tasks like remote vibe coding, checking job progress, editing settings and troubleshooting. Each session is capped at 200 kbit/s (about 25 KB/s), so it's not suited to gaming or watching videos. If the server can reach the internal OSS endpoint, use `aca push` and `aca pull` to move files.
+
+1. **Register with Cloud Assistant** (skip for ECS): in Cloud Assistant, choose a region and create a registration code under managed instances. Run the registration script as an administrator on the remote machine. Only use a script from a trusted Alibaba Cloud account: it can run commands as SYSTEM.
+2. **Enable Remote Desktop**: enable Session Manager for the Alibaba Cloud account and Windows Remote Desktop on the remote machine.
+3. **Set up your local machine**: [install aca](#install) and set up [credentials](#credentials-and-permissions) with the `ecs:DescribeCloudAssistantStatus` and `ecs:StartTerminalSession` RAM permissions. Put the registration region or ECS region in `~/.aca/config.json`, e.g. `{"region":"cn-hangzhou"}`.
+
+### `aca rdp`
+
+Run `aca instances --managed` to find the managed instance ID (also requires `ecs:DescribeManagedInstances`). `online` only means the Cloud Assistant client is connected. Run `aca rdp <instance-id>` to connect. Managed instance IDs start with `mi-` and ECS instance IDs with `i-`.
+
+To connect to your development machine using the alias `home`, put its region and instance ID in your local config:
+
+```json
+{ "region": "cn-hangzhou", "instances": { "home": "mi-xxxxxxxx" } }
+```
+
+```sh
+aca rdp home
+```
+
+- **Windows**: aca opens the built-in Remote Desktop client (mstsc). Sign in with a Windows account on the remote machine and close the window to end the session. Credentials saved by mstsc are separate for each machine. aca neither stores nor passes the password.
+- **macOS, Linux, or `--no-launch`**: aca only opens a tunnel and prints a local address for your RDP client. Press Ctrl+C to close the tunnel.
 
 ## Configuration
 
@@ -112,7 +145,7 @@ Credentials are resolved by the Alibaba Cloud SDK's [default credential chain](h
 
 | Product | Permissions |
 | --- | --- |
-| ECS | `ecs:DescribeInstances`, `ecs:DescribeCloudAssistantStatus` (required by `aca rdp`; without it, `aca instances` can't show the Cloud Assistant client's status), `ecs:RunCommand`, `ecs:DescribeInvocationResults`, `ecs:StartTerminalSession` (`aca rdp`) |
+| ECS | `ecs:DescribeInstances`, `ecs:DescribeCloudAssistantStatus` (`aca rdp` and the Cloud Assistant column of `aca instances`), `ecs:RunCommand`, `ecs:DescribeInvocationResults`, `ecs:StartTerminalSession` (`aca rdp`), `ecs:DescribeManagedInstances` (`aca instances --managed` only) |
 | OSS | `oss:PutObject`, `oss:GetObject`, `oss:ListObjects`, `oss:GetBucketPolicyStatus`, `oss:DeleteObject`; on a versioned bucket, `run -o`, `pull`, `push`, `logs`, `events`, `diff` and `certs replace` need `oss:DeleteObjectVersion` to delete the files they pass through OSS |
 | CLB | For sites with `clb`: `slb:DescribeLoadBalancerListeners`, `slb:DescribeHealthStatus`; plus `slb:DescribeLoadBalancerAttribute`, `slb:SetBackendServers` for an instance ID, or `slb:DescribeVServerGroupAttribute`, `slb:SetVServerGroupAttribute`, `slb:DescribeRules` for a vServer group ID |
 | ALB | For sites with `alb`: `alb:ListServerGroupServers`, `alb:UpdateServerGroupServersAttribute`, `alb:ListServerGroups`, `alb:ListListeners`, `alb:GetListenerHealthStatus` |
@@ -124,7 +157,7 @@ Credentials are resolved by the Alibaba Cloud SDK's [default credential chain](h
 
 ## Constraints
 
-- **The servers and the OSS bucket must be in the same region**. Servers use the OSS internal network. If this machine can't use the default public endpoint, set `oss.cname` to a [custom domain bound to the bucket](https://www.alibabacloud.com/help/en/oss/user-guide/access-buckets-via-custom-domain-names), e.g. `files.example.com`. It must connect directly to OSS over HTTPS, without a CDN that could serve stale leases.
+- **When using OSS, the servers and the bucket must be in the same region**. Servers use the OSS internal network. If this machine can't use the default public endpoint, set `oss.cname` to a [custom domain bound to the bucket](https://www.alibabacloud.com/help/en/oss/user-guide/access-buckets-via-custom-domain-names), e.g. `files.example.com`. It must connect directly to OSS over HTTPS, without a CDN that could serve stale leases.
 - **Servers need the [Cloud Assistant client](https://www.alibabacloud.com/help/en/ecs/user-guide/install-the-cloud-assistant-agent#775c8cd747xcj) 2.0.0.612 or later** (preinstalled on servers created from public images since December 2017, and it updates itself); earlier versions abort aca's commands.
 - **On servers whose system locale is not English (United States), characters outside GBK (e.g. ä, emoji) in the output turn into question marks**; Chinese is not affected.
 - **On Server 2019 and earlier, `aca events` can't list the logs a .NET application writes under the .NET Runtime source**, except the one for a crash.
@@ -143,8 +176,9 @@ Every command prints plain text and exits non-zero on failure; see `aca <command
 **Servers and config**
 
 ```sh
-aca instances                                   # list the servers in the region with the version of the Cloud Assistant client on each
-aca discover                                    # list the sites and services on every Windows server, with a config draft
+aca instances                                   # list ECS instances in the region and their Cloud Assistant client versions
+aca instances --managed                         # list only Cloud Assistant managed instances in the region and their connection status
+aca discover                                    # list sites and services on running Windows ECS instances, with a config draft
 aca discover web1 web2                          # only these servers
 aca sites                                       # list the configured sites with their project, publish directory and servers
 aca services                                    # list the configured Windows services with their directory on the servers
@@ -208,14 +242,6 @@ aca runs PowerShell on the server as SYSTEM; if the script exits non-zero (an un
 - **If the script exits with 3010 or 3009, the Cloud Assistant client restarts or shuts down the server right after**: installers often return 3010 to ask for a restart, so don't pass their exit code on with `exit`; restart with `aca reboot` after installing.
 - **A script can be about 18 KB of plain English text at most**: Cloud Assistant limits a command to 24 KB after base64, and aca adds code of its own; with `-o` it's 2 to 5 KB less.
 - **Change the files of sites and services with `aca deploy`**: whatever you change with `aca run` or `aca push` has no backup, and `aca rollback` can't undo it.
-
-### `aca rdp`
-
-On Windows, aca starts mstsc by default; closing its window ends the session. On macOS, Linux, or with `--no-launch`, aca only opens the tunnel and prints a local address for an RDP client; press Ctrl+C to end it.
-
-- **Requirements**: [Session Manager](https://www.alibabacloud.com/help/en/ecs/user-guide/connect-to-an-instance-by-using-session-manager-2/) enabled for the account, both `ecs:DescribeCloudAssistantStatus` and `ecs:StartTerminalSession` in RAM, Remote Desktop enabled on the server (listening on port 3389), and a Cloud Assistant client that supports Session Manager (Windows 2.1.3.256 or later).
-- **A session is capped at 200 kbit/s (about 25 KB/s)**: move files with `aca push` and `aca pull`, not through the remote desktop.
-- **The RDP client manages credentials**: sign in with a Windows account on the server; credentials saved by mstsc are separate for each server. aca neither stores nor passes the password.
 
 ### `aca diff`
 

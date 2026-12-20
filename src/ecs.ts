@@ -4,6 +4,7 @@ import $OpenApi from '@alicloud/openapi-client';
 import { RuntimeOptions } from '@darabonba/typescript';
 import { type Config, instanceId } from './config.ts';
 import type { Lease } from './lease.ts';
+import { collect } from './openapi.ts';
 
 /** osType 是 windows 或 linux */
 export type Instance = { id: string; name: string; status: string; os: string; osType: string; publicIp: string; privateIp: string };
@@ -103,7 +104,14 @@ export class Ecs {
     return result;
   }
 
-  /** 云助手客户端的状态，按实例 ID；不给 ids 时是当前地域的全部服务器（托管实例要按 ID 查才看得到） */
+  listManagedInstances() {
+    return collect(async (nextToken) => {
+      const { body } = await this.#client.describeManagedInstances(new $Ecs.DescribeManagedInstancesRequest({ regionId: this.#region, maxResults: 50, nextToken }));
+      return { items: body?.instances, nextToken: body?.nextToken };
+    });
+  }
+
+  // 查托管实例必须传 ID，否则云助手只返回 ECS 的状态。
   async assistantStatus(ids?: string[]): Promise<Map<string, Assistant>> {
     const result = new Map<string, Assistant>();
     let nextToken: string | undefined;

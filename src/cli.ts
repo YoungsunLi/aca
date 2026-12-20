@@ -23,22 +23,33 @@ import { planRollback, printPlan, rollback } from './rollback.ts';
 const program = new Command('aca').description('Run PowerShell on Windows ECS instances, open a remote desktop, and deploy or roll back IIS sites and Windows services through Alibaba Cloud Cloud Assistant')
   .version(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
 
-program.command('instances').description('List ECS instances in the configured region, with the version of the Cloud Assistant client on each, or when it went offline').action(async () => {
-  const ecs = new Ecs(loadConfig());
-  const list = await ecs.listInstances();
-  // 这一列另要 ecs:DescribeCloudAssistantStatus，AccessKey 没给它时照样列出实例
-  const assistant = await ecs.assistantStatus().catch((e: Error) => {
-    console.error(`WARN: could not read the Cloud Assistant status, which needs ecs:DescribeCloudAssistantStatus: ${e.message.split('\n')[0]}`);
-    return new Map<string, Assistant>();
+program.command('instances').description('List ECS instances in the configured region with their Cloud Assistant status')
+  .option('--managed', 'list Cloud Assistant managed instances instead of ECS instances')
+  .action(async ({ managed }: { managed?: boolean }) => {
+    const ecs = new Ecs(loadConfig());
+    if (managed) {
+      const list = await ecs.listManagedInstances();
+      console.log('InstanceId\tName\tHostname\tOS\tCloudAssistant\tAgentVersion');
+      for (const { instanceId, instanceName, hostname, osVersion, osType, connected, agentVersion } of list) {
+        const status = connected === undefined ? '-' : connected ? 'online' : 'offline';
+        console.log([instanceId, instanceName, hostname, osVersion || osType, status, agentVersion].join('\t'));
+      }
+      return;
+    }
+    const list = await ecs.listInstances();
+    // 这一列另要 ecs:DescribeCloudAssistantStatus，AccessKey 没给它时照样列出实例
+    const assistant = await ecs.assistantStatus().catch((e: Error) => {
+      console.error(`WARN: could not read the Cloud Assistant status, which needs ecs:DescribeCloudAssistantStatus: ${e.message.split('\n')[0]}`);
+      return new Map<string, Assistant>();
+    });
+    console.log(['InstanceId', 'Status', 'PublicIp', 'PrivateIp', 'Name', 'OS', 'CloudAssistant'].join('\t'));
+    for (const i of list) {
+      const a = assistant.get(i.id);
+      console.log([i.id, i.status, i.publicIp || '-', i.privateIp || '-', i.name, i.os, a ? (a.online ? a.version : `offline since ${a.heartbeat || '?'}`) : '-'].join('\t'));
+    }
   });
-  console.log(['InstanceId', 'Status', 'PublicIp', 'PrivateIp', 'Name', 'OS', 'CloudAssistant'].join('\t'));
-  for (const i of list) {
-    const a = assistant.get(i.id);
-    console.log([i.id, i.status, i.publicIp || '-', i.privateIp || '-', i.name, i.os, a ? (a.online ? a.version : `offline since ${a.heartbeat || '?'}`) : '-'].join('\t'));
-  }
-});
 
-program.command('discover [instances...]').description('List the IIS sites, and the Windows services installed outside the Windows, Program Files and ProgramData directories, on servers (instance IDs or aliases from the config; every running Windows instance in the region by default), with a draft of config entries for the running sites and enabled services not configured yet')
+program.command('discover [instances...]').description('List IIS sites and Windows services (excluding services under Windows, Program Files and ProgramData). Pass instance IDs or aliases, or omit them for all running Windows ECS instances in the region. Print draft config entries for unconfigured running sites and enabled services')
   .action(async (names: string[]) => {
     if (!printDiscovery(await discover(loadConfig(), names))) process.exitCode = 1;
   });
@@ -75,7 +86,7 @@ program.command('run <instance> [script]').description('Run PowerShell on a serv
     else report(await new Ecs(cfg).runPowerShell(instance, `& {\n${script}\n}`, timeout), '; if the script only reads, run it again with --output <file> to save all of it');
   });
 
-program.command('rdp <instance>').description('Open a remote desktop to a server (instance ID or alias from the config) through Cloud Assistant Session Manager, without a public IP or an open port; on Windows aca starts mstsc and closing it ends the session, on other systems it prints a local address to connect an RDP client to')
+program.command('rdp <instance>').description('Open a remote desktop to a Windows ECS or managed instance by ID or alias. Session Manager needs no public IP or public access to port 3389. On Windows, aca starts mstsc; closing it ends the session. Elsewhere, aca prints a local address for your RDP client')
   .option('--no-launch', 'only open the tunnel and print the local address; connect with any RDP client, press Ctrl+C to end')
   .option('--resolution <size>', 'remote desktop size when aca starts mstsc, WIDTHxHEIGHT like 1280x720; mstsc uses its own setting when omitted')
   .action(async (instance: string, opts: RdpOptions) => rdp(loadConfig(), instance, opts));

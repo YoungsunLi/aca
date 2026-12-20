@@ -10,8 +10,22 @@ function fixture(t, code) {
   const ecs = new Ecs({ region: 'cn-guangzhou', instances: { web: 'i-test' }, credential });
   t.mock.method($Ecs.default.prototype, 'runCommand', async () => ({ body: {} }));
   const poll = t.mock.method($Ecs.default.prototype, 'describeInvocationResults', assert.fail);
-  return { ecs, cause, poll };
+  const managed = t.mock.method($Ecs.default.prototype, 'describeManagedInstances', assert.fail);
+  return { ecs, cause, poll, managed };
 }
+
+test('listManagedInstances follows pagination and keeps offline servers', async (t) => {
+  const { ecs, managed } = fixture(t);
+  const first = { instanceId: 'mi-1', connected: true };
+  const last = { instanceId: 'mi-2', connected: false };
+  managed.mock.mockImplementationOnce(async () => ({ body: { instances: [first], nextToken: 'next' } }));
+  managed.mock.mockImplementationOnce(async ({ regionId, nextToken }) => {
+    assert.equal(regionId, 'cn-guangzhou');
+    assert.equal(nextToken, 'next');
+    return { body: { instances: [last] } };
+  }, 1);
+  assert.deepEqual(await ecs.listManagedInstances(), [first, last]);
+});
 
 test('runPowerShell does not poll unrelated commands when RunCommand omits invokeId', async (t) => {
   const { ecs, poll } = fixture(t);

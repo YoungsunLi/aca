@@ -10,7 +10,11 @@
 
 </div>
 
-在 Windows ECS 上自动发布 IIS 站点和 Windows 服务，也能回退、执行 PowerShell、打开远程桌面、检查和更换 SSL 证书。
+在 Windows ECS 上自动发布 IIS 站点和 Windows 服务，也能回退、执行 PowerShell、检查和更换 SSL 证书。
+
+> **[没有云服务器，也能通过阿里云打开远程桌面](#远程桌面)**
+>
+> 家里的开发机接入云助手并启用远程桌面后，给它起个别名 `home`。出门在外，用 `aca rdp home` 连回去，接着和 AI Agent 聊需求、看代码改动、跑测试。不需要公网 IP，不用自建中转服务器，也不用向公网开放 3389 端口。
 
 - **ECS 上不用另装东西、不用开端口**：aca 通过预装的[阿里云云助手](https://help.aliyun.com/zh/ecs/user-guide/overview-10)操作服务器。
 - **一条命令发完所有服务器**：aca 发完一台再发下一台，每台都是停下站点或服务、备份、覆盖、启动、检查，失败就停；配了负载均衡（CLB、ALB、NLB）还先把这台服务器摘出，发完放回。
@@ -18,7 +22,6 @@
 - **.NET Framework 项目的 `web.config` 以服务器上那份为准**：连接串这类按服务器填的值不动，aca 只把绑定重定向这类由构建决定的部分合进去。
 - **发坏了退得回去**：aca 每次发布都备份被覆盖的文件，用 `aca rollback` 一次能退回多次发布。
 - **排查不用登录服务器**：用 `aca logs`、`aca events` 一次取回一个站点在每台服务器上的 IIS 日志和相关的 Windows 事件，用 `aca diff` 找出哪台服务器的文件不一样。
-- **支持远程桌面**：用 `aca rdp <服务器>` 经云助手会话管理打开，不用公网 IP，安全组也不用放行 3389。
 - **查和换 SSL 证书**：用 `aca certs` 查每台服务器握手时实际返回的证书和剩余天数，用 `aca certs replace` 批量换，aca 换完在服务器本机握手，不对就换回旧证书。
 - **附带 Agent Skill**：对 Claude Code、Codex 等 AI Agent 说"把 MyApp 发到测试站"，它会先跑 `--check` 把结果给你看，等你确认了再发；说"给每台服务器做个体检"，它能用 `aca run` 查磁盘被什么占满、数据库有没有在备份、多久没装补丁、哪些端口在监听等。
 
@@ -28,10 +31,11 @@
 ## 目录
 
 - [安装](#安装)
+- [远程桌面](#远程桌面)：[`aca rdp`](#aca-rdp)
 - [配置](#配置)：[站点下的应用程序](#站点下的应用程序)、[凭证和权限](#凭证和权限)
 - [约束](#约束)
 - [命令](#命令)
-  - [`aca run`](#aca-run)、[`aca rdp`](#aca-rdp)、[`aca diff`](#aca-diff)
+  - [`aca run`](#aca-run)、[`aca diff`](#aca-diff)
   - [`aca deploy`](#aca-deploy)：[预检查](#预检查)、[环境配置](#环境配置)、[负载均衡](#负载均衡)、[发布失败后](#发布失败后)
   - [`aca reboot`](#aca-reboot)、[`aca certs`](#aca-certs)、[`aca certs replace`](#aca-certs-replace)
 - [免责声明](#免责声明)
@@ -46,6 +50,35 @@ aca skill install  # 给 Claude Code、Codex 装上 skill，升级 aca 后再跑
 ```
 
 其他支持 Agent Skills 开放标准的 AI Agent 用 `npx skills add YoungsunLi/aca -g` 装，它会问装给哪些 AI Agent；装的是 GitHub 上最新的 skill，不一定和本机 aca 的版本一致。
+
+## 远程桌面
+
+除了 ECS，用 `aca rdp` 还能连接已注册为云助手托管实例的开发机、内网测试虚拟机和其他云上的服务器。云助手客户端主动连到阿里云，aca 通过[会话管理](https://help.aliyun.com/zh/ecs/user-guide/connect-to-an-instance-by-using-session-manager-2/)把本机的 RDP 连接转发到远端的 3389 端口。
+
+- **系统**：远端电脑要能启用 [Windows 远程桌面](https://learn.microsoft.com/zh-cn/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access)，非 ECS 还要符合[云助手托管要求](https://help.aliyun.com/zh/ecs/user-guide/manage-servers-that-are-not-provided-by-alibaba-cloud)。云助手客户端要支持会话管理（Windows 版 2.1.3.256 及以上）。
+- **费用**：托管实例和会话管理本身不收费。只用远程桌面无需配置 OSS。
+- **适用场景**：远程 Vibe Coding、查看任务进度、改配置、排查故障等以文字交互为主的操作。每条会话带宽上限为 200 kbit/s（约 25 KB/s），不适合玩游戏或看视频。服务器能访问 OSS 内网时，传文件用 `aca push`、`aca pull`。
+
+1. **接入云助手**（ECS 跳过）：在[云助手](https://ecs.console.aliyun.com/cloud-assistant/region)选地域，进入「托管实例」创建注册码。在要连接的电脑上以管理员身份运行注册脚本。只用可信阿里云账号生成的脚本，该账号能以 SYSTEM 身份执行命令。
+2. **启用远程桌面**：为阿里云账号开通会话管理，在要连接的电脑上启用 Windows 远程桌面。
+3. **配置本机**：[安装 aca](#安装)，配好[凭证](#凭证和权限)。连接需要 `ecs:DescribeCloudAssistantStatus` 和 `ecs:StartTerminalSession` 两项 RAM 权限。在 `~/.aca/config.json` 填注册地域或 ECS 所在地域，例如 `{"region":"cn-hangzhou"}`。
+
+### `aca rdp`
+
+用 `aca instances --managed` 查托管实例 ID（另需 `ecs:DescribeManagedInstances`）。`online` 只表示云助手客户端在线。用 `aca rdp <实例ID>` 连接，托管实例的 ID 以 `mi-` 开头，ECS 的以 `i-` 开头。
+
+在本机配置里给开发机起个别名 `home`，把示例中的地域和实例 ID 换成自己的：
+
+```json
+{ "region": "cn-hangzhou", "instances": { "home": "mi-xxxxxxxx" } }
+```
+
+```sh
+aca rdp home
+```
+
+- **Windows**：aca 默认打开系统自带的远程桌面客户端（mstsc）。用远端电脑上的 Windows 账号登录，关闭窗口即结束。mstsc 保存的凭据按电脑区分，aca 不保存也不传递密码。
+- **macOS、Linux 或加 `--no-launch`**：aca 只建隧道并打印本机地址，用 RDP 客户端连接，按 Ctrl+C 结束。
 
 ## 配置
 
@@ -112,7 +145,7 @@ IIS 里挂在站点下的应用程序（IIS 管理器里"添加应用程序"建�
 
 | 产品 | 权限 |
 | --- | --- |
-| ECS | `ecs:DescribeInstances`、`ecs:DescribeCloudAssistantStatus`（没有它就无法用 `aca rdp`，用 `aca instances` 也看不到云助手客户端的状态）、`ecs:RunCommand`、`ecs:DescribeInvocationResults`、`ecs:StartTerminalSession`（`aca rdp`） |
+| ECS | `ecs:DescribeInstances`、`ecs:DescribeCloudAssistantStatus`（`aca rdp` 和 `aca instances` 的云助手状态列）、`ecs:RunCommand`、`ecs:DescribeInvocationResults`、`ecs:StartTerminalSession`（`aca rdp`）、`ecs:DescribeManagedInstances`（仅 `aca instances --managed`） |
 | OSS | `oss:PutObject`、`oss:GetObject`、`oss:ListObjects`、`oss:GetBucketPolicyStatus`、`oss:DeleteObject`；bucket 开了版本控制时，`run -o`、`pull`、`push`、`logs`、`events`、`diff` 和 `certs replace` 删 OSS 上中转的文件要 `oss:DeleteObjectVersion` |
 | CLB | 站点配了 `clb` 时要：`slb:DescribeLoadBalancerListeners`、`slb:DescribeHealthStatus`；配的是实例 ID 时另要 `slb:DescribeLoadBalancerAttribute`、`slb:SetBackendServers`，是虚拟服务器组 ID 时另要 `slb:DescribeVServerGroupAttribute`、`slb:SetVServerGroupAttribute`、`slb:DescribeRules` |
 | ALB | 站点配了 `alb` 时要：`alb:ListServerGroupServers`、`alb:UpdateServerGroupServersAttribute`、`alb:ListServerGroups`、`alb:ListListeners`、`alb:GetListenerHealthStatus` |
@@ -124,7 +157,7 @@ IIS 里挂在站点下的应用程序（IIS 管理器里"添加应用程序"建�
 
 ## 约束
 
-- **服务器和 OSS bucket 在同一地域**，服务器走 OSS 内网。本机不能使用默认公网域名时，把 `oss.cname` 设为[绑定到 bucket 的自定义域名](https://help.aliyun.com/zh/oss/user-guide/map-custom-domain-names-5)，如 `files.example.com`。域名要支持 HTTPS，直连 OSS，不经 CDN 缓存，否则 aca 可能读到过期的租约。
+- **使用 OSS 时，服务器和 bucket 要在同一地域**，服务器走 OSS 内网。本机不能使用默认公网域名时，把 `oss.cname` 设为[绑定到 bucket 的自定义域名](https://help.aliyun.com/zh/oss/user-guide/map-custom-domain-names-5)，如 `files.example.com`。域名要支持 HTTPS，直连 OSS，不经 CDN 缓存，否则 aca 可能读到过期的租约。
 - **服务器需装有 2.0.0.612 或更新的[云助手客户端](https://help.aliyun.com/zh/ecs/user-guide/install-the-cloud-assistant-agent#775c8cd747xcj)**（2017 年 12 月以来用公共镜像创建的服务器已预装，客户端会自己升级），更早的版本会中止 aca 的命令。
 - **系统区域不是英语（美国）的服务器上，输出里 GBK 以外的字符（如 ä、emoji）会变成问号**，中文不受影响。
 - **Server 2019 及更早的系统上，`aca events` 列不出 .NET 应用记在 .NET Runtime 来源下的日志**，崩溃那条除外。
@@ -143,8 +176,9 @@ IIS 里挂在站点下的应用程序（IIS 管理器里"添加应用程序"建�
 **服务器和配置**
 
 ```sh
-aca instances                                   # 列出当前地域的服务器和上面云助手客户端的版本
-aca discover                                    # 列出每台 Windows 服务器上的站点和服务，给出配置草稿
+aca instances                                   # 列出当前地域的 ECS 和云助手客户端版本
+aca instances --managed                         # 只列当前地域的云助手托管实例和连接状态
+aca discover                                    # 列出运行中的 Windows ECS 上的站点和服务，给出配置草稿
 aca discover web1 web2                          # 只看这几台
 aca sites                                       # 列出配置里的站点和它们的项目、发布目录、服务器
 aca services                                    # 列出配置里的 Windows 服务和它们在服务器上的目录
@@ -208,14 +242,6 @@ aca 以 SYSTEM 身份在服务器上执行 PowerShell，脚本以非 0 退出（
 - **脚本以 3010 或 3009 退出时，云助手客户端会接着重启或关掉服务器**：安装程序常以 3010 表示需要重启，别把它的退出码原样 `exit` 出去，装完用 `aca reboot` 重启。
 - **脚本最多约 18 KB（按纯英文算）**：云助手限定命令 base64 后 24 KB，aca 还要加上自己的代码；加 `-o` 时再少 2 到 5 KB。
 - **改站点和服务的文件用 `aca deploy`**：用 `aca run`、`aca push` 改的没有备份，`aca rollback` 管不了。
-
-### `aca rdp`
-
-Windows 上 aca 默认启动 mstsc，关掉窗口即结束；macOS、Linux 或加 `--no-launch` 时只建隧道并打印本机地址，用 RDP 客户端连接，按 Ctrl+C 结束。
-
-- **前提**：账号已开通[会话管理](https://help.aliyun.com/zh/ecs/user-guide/connect-to-an-instance-by-using-session-manager-2/)，RAM 有 `ecs:DescribeCloudAssistantStatus` 和 `ecs:StartTerminalSession`，服务器上开着远程桌面（监听 3389 端口），云助手客户端支持会话管理（Windows 2.1.3.256 及以上）。
-- **单条会话带宽上限 200 kbit/s（约 25 KB/s）**：传文件用 `aca push`、`aca pull`，不走远程桌面。
-- **凭据由 RDP 客户端管理**：用服务器上的 Windows 账号登录；mstsc 保存的凭据按服务器区分，aca 不保存也不传递密码。
 
 ### `aca diff`
 
