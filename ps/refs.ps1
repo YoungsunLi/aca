@@ -17,7 +17,8 @@ function Read-AcaAssembly($bytes) {
   $k = $pk::ILOnly; $m = [Reflection.ImageFileMachine]::I386
   $asm.ManifestModule.GetPEKind([ref]$k, [ref]$m)
   New-Object psobject -Property @{
-    Name = $n.Name; Identity = Get-AcaIdentity $n; Refs = @($asm.GetReferencedAssemblies() | Where-Object { $_.GetPublicKeyToken() })
+    Name = $n.Name; Identity = Get-AcaIdentity $n; New = $false
+    Refs = @($asm.GetReferencedAssemblies() | Where-Object { $_.GetPublicKeyToken() })
     # 只能在 32 位或只能在 64 位进程里加载的；混合模式（C++/CLI）的不是纯 IL，跟着 PE 的位数走
     Bits = $(if ($k -band $pk::PE32Plus) { 64 } elseif (($k -band $pk::Required32Bit) -or -not ($k -band $pk::ILOnly)) { 32 })
   }
@@ -110,7 +111,7 @@ try {
   if (-not (Test-Path -LiteralPath "$work\netcore")) {
     $before = @(Get-AcaRedirects $beforeXml)
     $after = @(Get-AcaRedirects $afterXml)
-    $binBefore = @{}; $binAfter = @{}; $refs = @(); $targets = @(); $retained = @()
+    $binBefore = @{}; $binAfter = @{}; $targets = @()
     $pkg = @{}
     foreach ($f in @(Get-ChildItem -LiteralPath "$work\new$sub" -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '^\.(dll|exe)$' -and -not (Test-AcaExcluded $_.FullName.Substring($work.Length + 5) $exclude) })) {
       $bytes = [IO.File]::ReadAllBytes($f.FullName)
@@ -118,30 +119,29 @@ try {
       if (-not $a) { continue }
       # 和服务器上那份逐字节相同才算没变：重新编译过的，版本号没变，引用的也可能变了
       $old = "$root$sub\$($f.Name)"
-      $a | Add-Member NoteProperty New (-not ((Test-Path -LiteralPath $old) -and (Get-AcaHash $bytes) -eq (Get-AcaFileHash $old)))
+      $a.New = -not (Test-Path -LiteralPath $old) -or (Get-AcaHash $bytes) -ne (Get-AcaFileHash $old)
       $pkg[$a.Name] = $a
       # 目标框架在字节里找：按反射读特性要加载特性类型所在的程序集，只按字节加载时往往找不到
       if ($a.New -and [Text.Encoding]::ASCII.GetString($bytes) -match '\.NETFramework,Version=v(\d+(?:\.\d+)+)') { $targets += New-Object psobject -Property @{ Version = $matches[1]; From = $f.Name } }
     }
-    foreach ($f in @(Get-ChildItem -LiteralPath "$root$sub" -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '^\.(dll|exe)$' })) {
+    $retained = @(foreach ($f in @(Get-ChildItem -LiteralPath "$root$sub" -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -match '^\.(dll|exe)$' })) {
       try { $n = [Reflection.AssemblyName]::GetAssemblyName($f.FullName) } catch { continue }
       $binBefore[$n.Name] = Get-AcaIdentity $n
       if ($pkg.ContainsKey($n.Name)) { continue }
       $binAfter[$n.Name] = $binBefore[$n.Name]
-      $a = Read-AcaAssembly ([IO.File]::ReadAllBytes($f.FullName))
-      if (-not $a) { continue }
-      $retained += $a
-      foreach ($r in $a.Refs) { $refs += New-Object psobject -Property @{ From = $a.Name; Name = $r.Name; Version = $r.Version; Token = Get-AcaToken $r; New = $false } }
-    }
-    foreach ($a in $pkg.Values) {
-      $binAfter[$a.Name] = $a.Identity
-      foreach ($r in $a.Refs) { $refs += New-Object psobject -Property @{ From = $a.Name; Name = $r.Name; Version = $r.Version; Token = Get-AcaToken $r; New = $a.New } }
-    }
+      Read-AcaAssembly ([IO.File]::ReadAllBytes($f.FullName))
+    })
+    foreach ($a in $pkg.Values) { $binAfter[$a.Name] = $a.Identity }
     $oldStrings = @(Get-AcaConfigRefs $beforeXml)
-    foreach ($s in @(Get-AcaConfigRefs $afterXml | Select-Object -Unique)) {
-      $n, $v, $t = $s -split '\|'
-      $refs += New-Object psobject -Property @{ From = $cfgName; Name = $n; Version = [version]$v; Token = $t; New = $oldStrings -notcontains $s }
-    }
+    $refs = @(
+      foreach ($a in $retained + @($pkg.Values)) {
+        foreach ($r in $a.Refs) { New-Object psobject -Property @{ From = $a.Name; Name = $r.Name; Version = $r.Version; Token = Get-AcaToken $r; New = $a.New } }
+      }
+      foreach ($s in @(Get-AcaConfigRefs $afterXml | Select-Object -Unique)) {
+        $n, $v, $t = $s -split '\|'
+        New-Object psobject -Property @{ From = $cfgName; Name = $n; Version = [version]$v; Token = $t; New = $oldStrings -notcontains $s }
+      }
+    )
 
     $absent = @()
     foreach ($r in $refs) {

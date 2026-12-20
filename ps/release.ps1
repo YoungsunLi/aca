@@ -38,7 +38,7 @@ function Clear-AcaTrash($base) {
   }
 }
 function Copy-AcaFile($src, $dst) {
-  New-Item -ItemType Directory -Path (Split-Path $dst) -Force | Out-Null
+  [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dst))
   Copy-Item -LiteralPath $src -Destination $dst -Force
 }
 # 发布目标是 IIS 站点或 Windows 服务，$web 为空即服务
