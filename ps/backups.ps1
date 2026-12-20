@@ -1,9 +1,5 @@
 # 从新到旧每行：发布 ID|可恢复文件数|新增文件数|占用字节数|那次发布的记录；清理过旧备份的再加一行 pruned|清理到的发布 ID
-$name = '__NAME__'
-$dir = '__DIR__'
-$web = if ($dir) { $null } else { Get-AcaSite $name }
-$root = if ($dir) { Get-AcaServiceRoot $name $dir } else { Get-AcaRoot $web }
-$base = Get-AcaBase $web $root
+$null, $null, $base = Get-AcaTarget '__NAME__' '__DIR__'
 $log = if (Test-Path -LiteralPath "$base.aca-log.txt") { @(Get-Content -LiteralPath "$base.aca-log.txt") } else { @() }
 $ids = @()
 # 回退靠这份列表，输出超过云助手的上限就退不了；记录只是给人看的，给它一个额度，备份太多时较旧的不带。

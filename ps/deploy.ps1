@@ -1,5 +1,4 @@
 $name = '__NAME__'
-$dir = '__DIR__'
 $deployId = '__DEPLOY_ID__'
 $package = '__PACKAGE__'
 $sha256 = '__SHA256__'
@@ -7,9 +6,7 @@ $message = '__MESSAGE__'
 $keep = [int]'__KEEP__'
 $force = '__FORCE__' -eq 'true'
 
-$web = if ($dir) { $null } else { Get-AcaSite $name }
-$root = if ($dir) { Get-AcaServiceRoot $name $dir } else { Get-AcaRoot $web }
-$base = Get-AcaBase $web $root
+$web, $root, $base = Get-AcaTarget $name '__DIR__'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $work = Join-Path $env:TEMP '__WORK__'
 $new = Join-Path $work 'new'
@@ -30,7 +27,7 @@ try {
   # 预检查把包里环境配置中由构建决定的部分合进了服务器上那份，存在这里；服务器上那份之后被改过，合出来的就作废
   $configs = @(Get-ChildItem -LiteralPath (Join-Path $work 'config') -File -Filter '*.config' -ErrorAction SilentlyContinue)
   foreach ($c in $configs) {
-    if ((Get-AcaHash ([IO.File]::ReadAllBytes((Join-Path $root $c.Name)))) -ne (Get-Content -LiteralPath "$($c.FullName).base")) { throw "$($c.Name) on the server changed after the pre-check; deploy again" }
+    if ((Get-AcaFileHash (Join-Path $root $c.Name)) -ne (Get-Content -LiteralPath "$($c.FullName).base")) { throw "$($c.Name) on the server changed after the pre-check; deploy again" }
   }
   # 包里被排除的文件记下哈希，下次预检查拿来比；这次包里没带的沿用上次记的
   $last = @(Get-AcaBackups $base)[-1]

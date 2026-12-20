@@ -1,11 +1,8 @@
-$name = '__NAME__'
-$dir = '__DIR__'
 $sub = '__SUBPATH__'
 $exclude = @('__EXCLUDE__' -split "`n" | Where-Object { $_ })
 # 站点在跑，别跟 IIS 的工作进程抢 CPU：读几 GB、边读边算哈希要跑几分钟
 [Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal'
-$web = if ($dir) { $null } else { Get-AcaSite $name }
-$root = if ($dir) { Get-AcaServiceRoot $name $dir } else { Get-AcaRoot $web }
+$web, $root, $null = Get-AcaTarget '__NAME__' '__DIR__'
 # 相对路径始终按站点或服务的目录算，比一个子目录时报出来的路径和 exclude 才对得上
 $scope = if ($sub) { Join-Path $root $sub } else { $root }
 # 指定的目录本身或它上面哪一层是目录联接，整段路径就可能指到站点目录外面去
@@ -28,12 +25,10 @@ function Get-AcaFiles($path) {
 $files = if ($sub -and -not (Test-Path -LiteralPath $scope)) { @() } else { @(Get-AcaFiles $scope) }
 # 服务的目录里还有它天天写的日志，每台服务器上的本来就不一样，所以只比决定跑什么代码的文件
 if (-not $web) { $files = @($files | Where-Object { $_.Name -match '\.(dll|exe|runtimeconfig\.json|deps\.json)$' }) }
-$sha = [Security.Cryptography.SHA256]::Create()
 $list = New-Object Text.StringBuilder
 foreach ($f in $files) {
   # 站点在跑，文件正被 IIS 或服务占着
-  $in = [IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite, Delete')
-  try { $hash = [BitConverter]::ToString($sha.ComputeHash($in)) -replace '-' } finally { $in.Close() }
+  $hash = Get-AcaFileHash $f.FullName 'ReadWrite, Delete'
   [void]$list.AppendLine($f.FullName.Substring($root.Length + 1) + '|' + $hash + '|' + $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))
 }
 # 清单有几百 KB，超过云助手的输出上限，经 OSS 回本机比对

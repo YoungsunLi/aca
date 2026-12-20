@@ -1,5 +1,4 @@
 $name = '__NAME__'
-$dir = '__DIR__'
 $checkOnly = '__CHECK_ONLY__' -eq 'true'
 $force = '__FORCE__' -eq 'true'
 $work = Join-Path $env:TEMP '__WORK__'
@@ -84,8 +83,7 @@ function Get-AcaConfigTargets($x) {
 # .NET Framework 4.5 起每个版本在注册表里 Release 值的下限
 $acaReleases = [ordered]@{ '4.5' = 378389; '4.5.1' = 378675; '4.5.2' = 379893; '4.6' = 393295; '4.6.1' = 394254; '4.6.2' = 394802; '4.7' = 460798; '4.7.1' = 461308; '4.7.2' = 461808; '4.8' = 528040; '4.8.1' = 533320 }
 
-$web = if ($dir) { $null } else { Get-AcaSite $name }
-$root = if ($dir) { Get-AcaServiceRoot $name $dir } else { Get-AcaRoot $web }
+$web, $root, $null = Get-AcaTarget $name '__DIR__'
 $passed = $false
 try {
   # 运行时只在站点的 bin、服务的目录顶层找程序集，子目录里是附属资源或别的进程用的
@@ -120,7 +118,7 @@ try {
       if (-not $a) { continue }
       # 和服务器上那份逐字节相同才算没变：重新编译过的，版本号没变，引用的也可能变了
       $old = "$root$sub\$($f.Name)"
-      $a | Add-Member NoteProperty New (-not ((Test-Path -LiteralPath $old) -and (Get-AcaHash $bytes) -eq (Get-AcaHash ([IO.File]::ReadAllBytes($old)))))
+      $a | Add-Member NoteProperty New (-not ((Test-Path -LiteralPath $old) -and (Get-AcaHash $bytes) -eq (Get-AcaFileHash $old)))
       $pkg[$a.Name] = $a
       # 目标框架在字节里找：按反射读特性要加载特性类型所在的程序集，只按字节加载时往往找不到
       if ($a.New -and [Text.Encoding]::ASCII.GetString($bytes) -match '\.NETFramework,Version=v(\d+(?:\.\d+)+)') { $targets += New-Object psobject -Property @{ Version = $matches[1]; From = $f.Name } }

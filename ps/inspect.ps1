@@ -1,5 +1,3 @@
-# 备份、发布记录、锁这些状态文件的路径前缀，一般就是目录本身；站点下应用的由 Get-AcaSite 定
-function Get-AcaBase($web, $root) { if ($web.AcaBase) { $web.AcaBase } else { $root } }
 # 带 aca-manifest.txt 的才是 aca 建的；.trash- 是清理掉或回退用掉之后改了名、等着删的备份。名字里带时间，按名字排就是从旧到新。
 # 名字要整个对上：旁边若有站点目录叫 <leaf>.bak-xxx，它的备份也会被 -Filter 匹配到
 function Get-AcaBackups($base, $kind = 'bak') {
@@ -19,11 +17,6 @@ function Read-AcaManifest($backup) {
   $excluded = @{}
   foreach ($l in @($rest | Where-Object { $_.StartsWith($acaExcludedTag) })) { $hash, $rel = $l.Substring($acaExcludedTag.Length) -split '\\', 2; $excluded[$rel] = $hash }
   New-Object psobject -Property @{ Id = $lines[0]; Added = @($rest | Where-Object { -not $_.StartsWith($acaExcludedTag) -and -not $_.StartsWith($acaDirTag) }); Excluded = $excluded; Rest = $rest }
-}
-# 按流算，几 GB 的文件也不整个读进内存
-function Get-AcaFileHash($path) {
-  $s = [IO.File]::OpenRead($path)
-  try { Get-AcaHash $s } finally { $s.Close() }
 }
 # IIS 起来了不代表应用起来了：在本机请求站点的首页（应用是它路径下的首页），优先 http、优先带域名的绑定。
 # http 跳到本站的 https 绑定时（强制 https 的站点都这样），跳转说明不了应用起没起来，改请求那个绑定。
@@ -57,9 +50,7 @@ function Get-AcaBindingHost($b) { ($b.bindingInformation -split ':')[-1] }
 # 返回状态码（连不上是 0）和跳转的目标。只读状态行和响应头，http、https 走同一条路；
 # https 不校验证书：要看的是应用，证书归 aca certs 查
 function Invoke-AcaHome($b, $hostName, $path) {
-  # bindingInformation 形如 IP:端口:域名，IPv6 的 IP 自带冒号，所以从右往左拆
-  $parts = $b.bindingInformation -split ':'
-  $ip, $port = ($parts[0..($parts.Count - 3)] -join ':'), $parts[-2]
+  $ip, $port, $null = Split-AcaBinding $b
   # 不带域名的绑定 Host 写地址和非默认端口，和浏览器按这个地址访问时一样
   $authority = if ($hostName) { $hostName } else { "$(if ($ip -eq '*') { 'localhost' } else { $ip })$(if ($port -ne @{ http = '80'; https = '443' }[$b.protocol]) { ":$port" })" }
   $ip = if ($ip -eq '*') { '127.0.0.1' } else { $ip.Trim('[]') }

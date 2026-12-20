@@ -1,12 +1,9 @@
-$name = '__NAME__'
-$dir = '__DIR__'
 $work = Join-Path $env:TEMP '__WORK__'
 $exclude = [IO.File]::ReadAllLines("$work\exclude.txt")
 $overwrite = '__OVERWRITE_CONFIG__' -eq 'true'
 $new = Join-Path $work 'new'
 
-$web = if ($dir) { $null } else { Get-AcaSite $name }
-$root = if ($dir) { Get-AcaServiceRoot $name $dir } else { Get-AcaRoot $web }
+$web, $root, $null = Get-AcaTarget '__NAME__' '__DIR__'
 $passed = $false
 try {
   $top = @(Get-ChildItem -LiteralPath $new -File)

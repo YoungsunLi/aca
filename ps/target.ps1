@@ -19,4 +19,13 @@ function Test-AcaEnvConfig($web, $rel) { if ($web) { $rel -eq 'web.config' } els
 $acaRoots = "(/* | /*/*[local-name()='location'][not(@path) or @path='' or @path='.'])"
 # ASP.NET Core 的站点：web.config 是发布时生成的，在根路径上配了 aspNetCore
 function Get-AcaCoreHandler($x) { $x.SelectSingleNode("$acaRoots/*[local-name()='system.webServer']/*[local-name()='aspNetCore']") }
-function Get-AcaHash($data) { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($data)) -replace '-' }
+# 第三项是备份、发布记录和锁的路径前缀，站点下的应用不一定能把它们放在自己的目录旁边
+function Get-AcaTarget($name, $dir) {
+  if ($dir) {
+    $root = Get-AcaServiceRoot $name $dir
+    return $null, $root, $root
+  }
+  $web = Get-AcaSite $name
+  $root = Get-AcaRoot $web
+  $web, $root, $(if ($web.AcaBase) { $web.AcaBase } else { $root })
+}
