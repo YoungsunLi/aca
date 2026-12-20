@@ -3,22 +3,14 @@ import { cpSync, readFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { Command } from 'commander';
-import { cloudSource, listCloudCerts } from './cas.ts';
-import { checkCerts, readSource, replaceCert, type ReplaceOptions } from './certs.ts';
+import type { ReplaceOptions } from './certs.ts';
 import { getSite, getTarget, loadConfig, relativePath, targetVars } from './config.ts';
-import { deploy, type DeployOptions } from './deploy.ts';
-import { diff, printDiff } from './diff.ts';
-import { discover, printDiscovery } from './discover.ts';
-import { type Assistant, Ecs, queryServers, type RunResult } from './ecs.ts';
-import { isWeight, siteLb } from './lb.ts';
-import { targetLease } from './lease.ts';
-import { type LogOptions, readEvents, readLogs, type Tail } from './logs.ts';
-import { HOME_WAIT, overview } from './overview.ts';
+import type { DeployOptions } from './deploy.ts';
+import type { Assistant, RunResult } from './ecs.ts';
+import type { LogOptions, Tail } from './logs.ts';
 import { renderBare, renderScript, targetLibs } from './ps.ts';
-import { pull, push, type Saved, save } from './pull.ts';
-import { rdp, type RdpOptions } from './rdp.ts';
-import { reboot } from './reboot.ts';
-import { planRollback, printPlan, rollback } from './rollback.ts';
+import type { Saved } from './pull.ts';
+import type { RdpOptions } from './rdp.ts';
 
 const program = new Command('aca').description('Run PowerShell on Windows ECS instances, open a remote desktop, and deploy or roll back IIS sites and Windows services through Alibaba Cloud Cloud Assistant')
   .version(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
@@ -26,6 +18,7 @@ const program = new Command('aca').description('Run PowerShell on Windows ECS in
 program.command('instances').description('List ECS instances in the configured region with their Cloud Assistant status')
   .option('--managed', 'list Cloud Assistant managed instances instead of ECS instances')
   .action(async ({ managed }: { managed?: boolean }) => {
+    const { Ecs } = await import('./ecs.ts');
     const ecs = new Ecs(loadConfig());
     if (managed) {
       const list = await ecs.listManagedInstances();
@@ -51,6 +44,7 @@ program.command('instances').description('List ECS instances in the configured r
 
 program.command('discover [instances...]').description('List IIS sites and Windows services (excluding services under Windows, Program Files and ProgramData). Pass instance IDs or aliases, or omit them for all running Windows ECS instances in the region. Print draft config entries for unconfigured running sites and enabled services')
   .action(async (names: string[]) => {
+    const { discover, printDiscovery } = await import('./discover.ts');
     if (!printDiscovery(await discover(loadConfig(), names))) process.exitCode = 1;
   });
 
@@ -82,27 +76,47 @@ program.command('run <instance> [script]').description('Run PowerShell on a serv
     assertGbk(script);
     const cfg = loadConfig();
     // 放进子作用域：否则前缀里兜底的 trap 会抢在用户自己的 trap 之前接住异常
-    if (opts.output) reportSaved(await save(cfg, instance, opts.output, 'run', timeout, (vars) => `$acaScript = {\n${script}\n}\n${renderBare('output', vars, ['upload'])}`));
-    else report(await new Ecs(cfg).runPowerShell(instance, `& {\n${script}\n}`, timeout), '; if the script only reads, run it again with --output <file> to save all of it');
+    if (opts.output) {
+      const { save } = await import('./pull.ts');
+      reportSaved(await save(cfg, instance, opts.output, 'run', timeout, (vars) => `$acaScript = {\n${script}\n}\n${renderBare('output', vars, ['upload'])}`));
+    } else {
+      const { Ecs } = await import('./ecs.ts');
+      report(await new Ecs(cfg).runPowerShell(instance, `& {\n${script}\n}`, timeout), '; if the script only reads, run it again with --output <file> to save all of it');
+    }
   });
 
 program.command('rdp <instance>').description('Open a remote desktop to a Windows ECS or managed instance by ID or alias. Session Manager needs no public IP or public access to port 3389. On Windows, aca starts mstsc; closing it ends the session. Elsewhere, aca prints a local address for your RDP client')
   .option('--no-launch', 'only open the tunnel and print the local address; connect with any RDP client, press Ctrl+C to end')
   .option('--resolution <size>', 'remote desktop size when aca starts mstsc, WIDTHxHEIGHT like 1280x720; mstsc uses its own setting when omitted')
-  .action(async (instance: string, opts: RdpOptions) => rdp(loadConfig(), instance, opts));
+  .action(async (instance: string, opts: RdpOptions) => {
+    const { rdp } = await import('./rdp.ts');
+    await rdp(loadConfig(), instance, opts);
+  });
 
 program.command('pull <instance> <file> [local]').description('Copy a file from a server (instance ID or alias from the config) to this machine through OSS, free of the Cloud Assistant output limit; local defaults to the current directory, and an existing local file is never overwritten')
-  .action(async (instance: string, file: string, local = '.') => reportSaved(await pull(loadConfig(), instance, file, local)));
+  .action(async (instance: string, file: string, local = '.') => {
+    const { pull } = await import('./pull.ts');
+    reportSaved(await pull(loadConfig(), instance, file, local));
+  });
 
 program.command('push <instance> <file> <path>').description('Copy a file from this machine to a server (instance ID or alias from the config) through OSS, free of the Cloud Assistant script limit; path is an absolute path on the server, an existing directory takes the file under its own name, and an existing file is never overwritten')
-  .action(async (instance: string, file: string, path: string) => report(await push(loadConfig(), instance, file, path)));
+  .action(async (instance: string, file: string, path: string) => {
+    const { push } = await import('./pull.ts');
+    report(await push(loadConfig(), instance, file, path));
+  });
 
 tailOptions(program.command('logs <site>').description('Print the IIS log of a site from each of its servers: the latest lines, or the latest lines in a time range; times in the log are UTC'), 'lines')
   .option('--httperr', 'read the lines of the site in the HTTP.sys error log instead: requests that never reached IIS, answered with an error or dropped by HTTP.sys itself, such as the 503s after the app pool stops; needs --since')
-  .action(async (site: string, opts: LogOptions) => printTail(await readLogs(loadConfig(), site, opts)));
+  .action(async (site: string, opts: LogOptions) => {
+    const { readLogs } = await import('./logs.ts');
+    printTail(await readLogs(loadConfig(), site, opts));
+  });
 
 tailOptions(program.command('events <target>').description('Print the Windows events about a site or service from each of its servers: app pool crashes, recycles and rapid-fail stops, ASP.NET and ASP.NET Core errors, service stops, crashes and startup failures; the latest events, or the latest in a time range; times are the server\'s local time'), 'events')
-  .action(async (name: string, opts: LogOptions) => printTail(await readEvents(loadConfig(), name, opts)));
+  .action(async (name: string, opts: LogOptions) => {
+    const { readEvents } = await import('./logs.ts');
+    printTail(await readEvents(loadConfig(), name, opts));
+  });
 
 program.command('deploy <target> [path]').description('Deploy a directory or zip to a configured IIS site or Windows service: pre-check every server, then deploy one server at a time; path defaults to its publish directory')
   .option('-c, --check', 'upload and pre-check every server only: list the files to overwrite and add, without stopping the site or service')
@@ -113,12 +127,14 @@ program.command('deploy <target> [path]').description('Deploy a directory or zip
   .action(async (name: string, path: string | undefined, opts: DeployOptions) => {
     // 说明会原样写成服务器发布记录的一行，含换行就能伪造出别的记录行
     if (/[\r\n]/.test(opts.message ?? '')) throw new Error('-m must be a single line');
+    const { deploy } = await import('./deploy.ts');
     await reportEach(deploy(loadConfig(), name, path, opts));
   });
 
 program.command('status [target]').description('Show what each server is running: the state of the site or service, newest file time and the last 5 deploy/rollback log entries; without a target, one line for every configured site and service on each of its servers, with its state, newest file time and last log entry')
   .action(async (name: string | undefined) => {
     const cfg = loadConfig();
+    const { HOME_WAIT, overview } = await import('./overview.ts');
     if (!name) {
       const rows = await overview(cfg);
       console.log(['Target', 'Instance', 'State', 'Newest file', 'Last deploy/rollback'].join('\t'));
@@ -129,6 +145,7 @@ program.command('status [target]').description('Show what each server is running
     const target = getTarget(cfg, name);
     const script = renderScript('status', targetVars(name, target), [...targetLibs(cfg, name), 'inspect', 'newest', 'tls', 'state']);
     const { instances } = target;
+    const { queryServers } = await import('./ecs.ts');
     const results = await queryServers(cfg, instances, script, 120 + HOME_WAIT);
     for (const [i, result] of results.entries()) {
       const instance = instances[i];
@@ -146,11 +163,13 @@ program.command('diff <target> [path]').description('Compare the files of a site
   .action(async (name: string, path: string | undefined) => {
     const sub = path ? relativePath(path) : '';
     if (path && !sub) throw new Error(`"${path}" is not a relative path inside the directory of ${name}`);
+    const { diff, printDiff } = await import('./diff.ts');
     if (!printDiff(await diff(loadConfig(), name, sub))) process.exitCode = 1;
   });
 
 const certs = program.command('certs').description('Show the certificate each HTTPS binding of the running sites serves on every server of the configured sites, most urgent first; exits non-zero if one is expired, expires within 30 days, does not match its host name or fails the handshake')
   .action(async () => {
+    const { checkCerts } = await import('./certs.ts');
     const { checks, failures } = await checkCerts(loadConfig());
     console.log(['Instance', 'Site', 'Binding', 'Expires', 'Days', 'Certificate', 'Thumbprint', 'Status'].join('\t'));
     for (const c of checks) console.log([c.instance, c.site, c.binding, c.expires, c.days ?? '-', c.name, c.thumbprint, c.status].join('\t'));
@@ -160,6 +179,7 @@ const certs = program.command('certs').description('Show the certificate each HT
 
 certs.command('cloud').description('List the unexpired certificates in Certificate Management Service, the soonest to expire first; their IDs are what --from-cloud takes')
   .action(async () => {
+    const { listCloudCerts } = await import('./cas.ts');
     const list = await listCloudCerts(loadConfig());
     console.log(['CertificateId', 'Name', 'Certificate', 'Expires', 'Days', 'Status'].join('\t'));
     for (const c of list) console.log([c.id, c.name, c.common, c.expires, c.days, c.status].join('\t'));
@@ -174,15 +194,22 @@ certs.command('replace [source]').description('On every server of the configured
     const { fromCloud, passwordFile } = opts;
     if (fromCloud && (source || passwordFile)) throw new Error('--from-cloud takes no source and no --password-file: aca builds the PFX itself, with a password of its own');
     const cfg = loadConfig();
-    // 没配中转用的 bucket 就不要下载私钥，--check 也要把 PFX 传到服务器。
-    if (fromCloud) void cfg.oss;
-    await reportEach(replaceCert(cfg, fromCloud ? await cloudSource(cfg, fromCloud) : readSource(source, passwordFile), opts));
+    const { readSource, replaceCert } = await import('./certs.ts');
+    let cert;
+    if (fromCloud) {
+      // 没配中转用的 bucket 就不要下载私钥，--check 也要把 PFX 传到服务器。
+      void cfg.oss;
+      const { cloudSource } = await import('./cas.ts');
+      cert = await cloudSource(cfg, fromCloud);
+    } else cert = readSource(source, passwordFile);
+    await reportEach(replaceCert(cfg, cert, opts));
   });
 
 program.command('rollback <target> [deploy]').description('Roll back a deploy of a site or service together with every deploy after it, the latest deploy by default: restore the files they overwrote and delete the files they added; deploy is a deploy ID from --check')
   .option('-c, --check', 'only list the backups each server has, their size, and which of them would be rolled back')
   .action(async (name: string, deployId: string | undefined, opts: { check?: boolean }) => {
     const cfg = loadConfig();
+    const { planRollback, printPlan, rollback } = await import('./rollback.ts');
     if (opts.check) printPlan(await planRollback(cfg, name, deployId));
     else await reportEach(rollback(cfg, name, deployId));
   });
@@ -190,12 +217,15 @@ program.command('rollback <target> [deploy]').description('Roll back a deploy of
 const lb = program.command('lb <site>').description('Show the weight of each server of the site in the server group of its load balancer')
   .action(async (site: string) => {
     const cfg = loadConfig();
+    const { siteLb } = await import('./lb.ts');
     await siteLb(cfg, site).check(getSite(cfg, site).instances);
   });
 
 lb.command('restore <site> <instance>').description('Put a server back into the load balancer of the site with the weight aca recorded on this machine when taking it out, or with --weight')
   .option('--weight <n>', 'weight from 1 to 100, for a server aca has no record of')
   .action(async (site: string, instance: string, opts: { weight?: string }) => {
+    const { isWeight, siteLb } = await import('./lb.ts');
+    const { targetLease } = await import('./lease.ts');
     const weight = opts.weight === undefined ? undefined : Number(opts.weight);
     if (weight !== undefined && !isWeight(weight)) throw new Error(`--weight must be an integer from 1 to 100, got "${opts.weight}"`);
     const cfg = loadConfig();
@@ -210,7 +240,10 @@ lb.command('restore <site> <instance>').description('Put a server back into the 
 
 program.command('reboot <instances...>').description('Restart servers (instance IDs or aliases from the config) in the order given, each once the one before is back: aca takes the server out of the load balancers of the configured sites on it, if any, restarts it, and puts it back once the configured sites and services on it are back up and Windows has finished installing updates; a server that is not stops the run, and stays out of the load balancers it was taken out of')
   .option('-c, --check', 'restart nothing; only list the sites and services aca would check on each server, with their state now, and the server\'s weight in the server groups it would be taken out of')
-  .action(async (names: string[], opts: { check?: boolean }) => reboot(loadConfig(), names, opts.check ?? false));
+  .action(async (names: string[], opts: { check?: boolean }) => {
+    const { reboot } = await import('./reboot.ts');
+    await reboot(loadConfig(), names, opts.check ?? false);
+  });
 
 program.command('skill').description('Agent Skill that lets Claude Code, Codex and other AI agents use aca')
   .command('install').description('Install or update the skill in ~/.claude/skills (Claude Code) and ~/.agents/skills (Codex); run again after upgrading aca')
@@ -237,6 +270,7 @@ function readUtf8(file: string): string {
 // 系统区域不是英语（美国）的服务器上，云助手客户端把脚本转成 GBK，有一个字符转不了就执行空脚本、照样报成功。
 // GBK 有哪些字符用本机的解码表反推，它比客户端的表多出私用区和十几个很少用的字符，只在这些字符上会漏拦
 function assertGbk(script: string) {
+  if (/^[\x00-\x7f]*$/.test(script)) return;
   const bytes: number[] = [];
   for (let lead = 0x81; lead <= 0xfe; lead++) for (let trail = 0x40; trail <= 0xfe; trail++) if (trail !== 0x7f) bytes.push(lead, trail);
   const gbk = new Set(new TextDecoder('gbk').decode(new Uint8Array(bytes)));
