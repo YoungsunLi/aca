@@ -92,6 +92,12 @@ export async function signForEcs(cfg: Config, objectName: string, expires: numbe
   return new OSS(opts).signatureUrlV4(method, expires, undefined, objectName);
 }
 
+function encryptedObject(cfg: Config, kind: string) {
+  const objectName = `${cfg.oss.prefix ?? ''}${kind}/${randomBytes(8).toString('hex')}.enc`;
+  const removeObject = (versionId: string | undefined) => remove(cfg, objectName, versionId).catch((e: Error) => console.error(`WARN: could not delete ${objectName} from OSS: ${e.message}`));
+  return { objectName, key: randomBytes(32), iv: randomBytes(16), removeObject };
+}
+
 export type OssVars = { URL: string; KEY: string; IV: string };
 
 /**
@@ -106,9 +112,7 @@ export async function viaOss<T>(
   run: (vars: OssVars) => Promise<RunResult>,
   read: (stream: Readable) => Promise<T>,
 ): Promise<{ result: RunResult; got?: T }> {
-  const key = randomBytes(32);
-  const iv = randomBytes(16);
-  const objectName = `${cfg.oss.prefix ?? ''}${kind}/${randomBytes(8).toString('hex')}.enc`;
+  const { key, iv, objectName, removeObject } = encryptedObject(cfg, kind);
   const url = await signForEcs(cfg, objectName, expires, 'PUT');
   let versionId: string | undefined;
   try {
@@ -132,8 +136,14 @@ export async function viaOss<T>(
     }
   } finally {
     // 脚本失败或轮询出错时也删一次：服务器那边可能已经传上去了
-    await remove(cfg, objectName, versionId).catch((e: Error) => console.error(`WARN: could not delete ${objectName} from OSS: ${e.message}`));
+    await removeObject(versionId);
   }
+}
+
+export function sha256Stream() {
+  const hash = createHash('sha256');
+  const stream = new Transform({ transform(chunk: Buffer, _, done) { hash.update(chunk); done(null, chunk); } });
+  return { hash, stream };
 }
 
 /** sha256 是明文的，服务器解密后按它核对；sign 签的是服务器下载用的内网 URL */
@@ -145,18 +155,14 @@ export type Encrypted = { key: string; sha256: string; sign(expires: number): Pr
  * aca 中途被杀才靠 bucket 的生命周期规则清理
  */
 export async function uploadEncrypted(cfg: Config, kind: string, source: string | Buffer): Promise<Encrypted> {
-  const key = randomBytes(32);
-  const iv = randomBytes(16);
-  const hash = createHash('sha256');
-  const objectName = `${cfg.oss.prefix ?? ''}${kind}/${randomBytes(8).toString('hex')}.enc`;
+  const { key, iv, objectName, removeObject } = encryptedObject(cfg, kind);
+  const { hash, stream } = sha256Stream();
   const tmp = join(tmpdir(), `aca-${randomBytes(8).toString('hex')}.enc`);
-  const removeObject = (versionId: string | undefined) => remove(cfg, objectName, versionId).catch((e: Error) => console.error(`WARN: could not delete ${objectName} from OSS: ${e.message}`));
   let versionId: string | undefined;
   try {
     const out = createWriteStream(tmp);
     out.write(iv);
-    const hashing = new Transform({ transform(chunk: Buffer, _, done) { hash.update(chunk); done(null, chunk); } });
-    await pipeline(typeof source === 'string' ? createReadStream(source) : Readable.from([source]), hashing, createCipheriv('aes-256-cbc', key, iv), out);
+    await pipeline(typeof source === 'string' ? createReadStream(source) : Readable.from([source]), stream, createCipheriv('aes-256-cbc', key, iv), out);
     versionId = await upload(cfg, tmp, objectName);
   } catch (e) {
     await removeObject(undefined);

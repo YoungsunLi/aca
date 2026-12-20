@@ -144,4 +144,4 @@ foreach ($e in $events) {
   foreach ($l in ($text.TrimEnd() -split '\r?\n')) { [void]$sb.AppendLine("  $($l.TrimEnd())") }
 }
 # 带调用栈的事件一条就有几 KB，经 OSS 回本机
-Send-AcaEncrypted (New-Object IO.MemoryStream(, [Text.Encoding]::UTF8.GetBytes($sb.ToString()))) '__URL__' '__KEY__' '__IV__'
+Send-AcaText $sb.ToString()

@@ -37,5 +37,5 @@ foreach ($f in $files) {
   [void]$list.AppendLine($f.FullName.Substring($root.Length + 1) + '|' + $hash + '|' + $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))
 }
 # 清单有几百 KB，超过云助手的输出上限，经 OSS 回本机比对
-Send-AcaEncrypted (New-Object IO.MemoryStream(, [Text.Encoding]::UTF8.GetBytes($list.ToString()))) '__URL__' '__KEY__' '__IV__'
+Send-AcaText $list.ToString()
 "$scope|$($files.Count)|$(($files | Measure-Object Length -Sum).Sum)"
