@@ -24,6 +24,8 @@ const HISTORY_BYTES = 8 * 1024 * 1024;
 const HISTORY_COUNT = 8192;
 const OPEN_TIMEOUT_MS = 15_000;
 const CLOSE_TIMEOUT_MS = 1000;
+// mstsc 可能马上重连，也可能正在退出；窗口监测要连续约两秒看不到窗口才确认退出。
+const DISCONNECT_NOTICE_MS = 3000;
 
 type Message = { type: number; channelId: string; inputSeq: number; outputSeq: number; payload: Buffer };
 type Outgoing = { kind: 'sync' | 'replay' | 'input' | 'heartbeat'; payload: Buffer; message?: Message };
@@ -104,12 +106,19 @@ class Relay {
   #resolveClosed!: () => void;
   readonly closed = new Promise<void>((resolve) => { this.#resolveClosed = resolve; });
 
-  constructor(socket: net.Socket, open: () => Promise<string>, fatal: (reason: string) => void) {
+  constructor(socket: net.Socket, open: () => Promise<string>, fatal: (reason: string) => void, clientReset: () => void) {
     this.#socket = socket;
     socket.setNoDelay(true);
     socket.on('data', (data: Buffer) => this.#enqueue(data));
     socket.on('drain', () => { if (!this.#stopped) this.#ws?.resume(); });
-    socket.on('error', (e) => { void this.stop(`Local remote desktop connection failed: ${e.message}`); });
+    socket.on('error', (e: NodeJS.ErrnoException) => {
+      if (this.#stopped) return;
+      // mstsc 主动断开也会发 RST。还没收到服务器响应时，保留连接失败的诊断。
+      if (e.code === 'ECONNRESET' && e.syscall === 'read' && socket.bytesWritten > 0) {
+        clientReset();
+        void this.stop();
+      } else void this.stop(`Local remote desktop connection failed: ${e.message}`);
+    });
     socket.on('close', () => { void this.stop(); });
     void this.#open(open, fatal);
   }
@@ -341,6 +350,7 @@ class Relay {
 // mstsc 输错密码或断线后会重连，每条 TCP 连接都要创建一条新云会话。
 export async function forwardPort(open: () => Promise<string>, address = '127.0.0.1'): Promise<Tunnel> {
   let active: Relay | undefined;
+  let disconnectNotice: NodeJS.Timeout | undefined;
   let closing: Promise<void> | undefined;
   let done = false;
   const relays = new Set<Relay>();
@@ -349,9 +359,12 @@ export async function forwardPort(open: () => Promise<string>, address = '127.0.
   // 完全暂停读取也会挡住 FIN；会话打开前仍读入有界队列，才能知道 mstsc 已经取消连接。
   const server = net.createServer((socket) => {
     if (done) { socket.destroy(); return; }
+    clearTimeout(disconnectNotice);
     void active?.stop();
     const relay = new Relay(socket, open, (reason) => {
       if (active === relay) void finish(reason);
+    }, () => {
+      disconnectNotice = setTimeout(() => console.log('Local remote desktop client disconnected. The tunnel is still open.'), DISCONNECT_NOTICE_MS);
     });
     active = relay;
     relays.add(relay);
@@ -360,6 +373,7 @@ export async function forwardPort(open: () => Promise<string>, address = '127.0.
   const finish = (reason?: string): Promise<void> => {
     if (done) return closing!;
     done = true;
+    clearTimeout(disconnectNotice);
     resolveClosed(reason);
     const stopped = [...relays].map((relay) => relay.stop());
     closing = Promise.all([
