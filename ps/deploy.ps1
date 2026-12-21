@@ -35,6 +35,7 @@ try {
   foreach ($rel in $changes.Excluded) { $hashes[$rel] = Get-AcaFileHash (Join-Path $new $rel) }
   $before, $wasRunning = Get-AcaInitialState $web $name
 
+  $failure = 'failed'
   try {
     Stop-AcaTarget $web $name
     # 目标目录可能有十几 GB（上传文件、日志），只备份会被覆盖的文件
@@ -45,12 +46,13 @@ try {
     $newDirs = @($changes.Dirs | Where-Object { -not (Test-Path -LiteralPath "$root\$_") } | ForEach-Object { "$acaDirTag$_" })
     # 备份全部写完才写清单：没清单的目录不算备份，复制到一半的不会被拿去回退
     Set-Content -LiteralPath $manifest -Value (@($deployId) + $added + $newDirs + @($hashes.Keys | Where-Object { Test-AcaExcluded $_ $exclude } | ForEach-Object { "$acaExcludedTag$($hashes[$_])\$_" })) -Encoding UTF8
+    $failure = 'copy failed'
     foreach ($rel in $overwrite + $added) { Copy-AcaFile (Join-Path $new $rel) (Join-Path $root $rel) }
     foreach ($c in $configs) { Copy-AcaFile $c.FullName (Join-Path $root $c.Name) }
   } catch {
     # 还没写清单就是还没开始覆盖，目录没动过，半截的备份没用；先删它，磁盘满时写日志才有空间
     if (-not (Test-Path -LiteralPath $manifest)) { Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue }
-    Add-AcaLog $base "deploy $deployId failed | $($_.Exception.Message) | $message"
+    Add-AcaLog $base "deploy $deployId $failure | $($_.Exception.Message) | $message"
     throw
   } finally {
     $startErr = if ($wasRunning) { Start-AcaTarget $web $name } else { '' }

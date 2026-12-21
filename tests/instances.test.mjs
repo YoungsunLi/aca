@@ -71,6 +71,12 @@ test('rollback lists backups together but plans in server order, skipping server
   assert.deepEqual(steps.map(({ name, undo }) => [name, undo.length]), [['web', 0], ['i-2', 1]]);
 });
 
+test('Unicode separators in a deploy note cannot introduce backups or mask a missing backup', async (t) => {
+  const note = 'note\u2028missing|20260101T000000Z|20260101T000000Z\u202920260104T000000Z|1|0|32|';
+  const { cfg } = fixture(t, `20260102T000000Z|1|0|32|${note}\r\nmissing|20260103T000000Z|20260103T000000Z\r\n`);
+  await assert.rejects(planRollback(cfg, 'a'), /missing.*20260103T000000Z/);
+});
+
 test('discover queries an explicit instance once without listing the region', async (t) => {
   const row = 'site\tapp\tStarted\tD:\\app\t\t\tTrue';
   const { cfg, run } = fixture(t, `${row}\t${row.length}`);

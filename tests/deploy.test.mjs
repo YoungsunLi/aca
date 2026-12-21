@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { renderBare } from '../dist/ps.js';
 
-function fixture(t) {
+function fixture(t, onStop = '') {
   const cwd = mkdtempSync(join(tmpdir(), 'aca-deploy-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const site = join(cwd, 'site');
@@ -30,6 +30,7 @@ function fixture(t) {
       function Stop-AcaTarget {
         'stopping'
         if ('${command}' -eq 'deploy') { New-Item -ItemType Directory -Path "$root/assets" | Out-Null }
+        ${onStop}
       }
       function Start-AcaTarget { '' }
       try { ${renderBare(command, vars)} } catch { $_.Exception.Message; exit 1 }
@@ -72,6 +73,16 @@ test('deploy and rollback distinguish overwritten, new and excluded files', { sk
   assert.equal(readFileSync(join(site, 'home'), 'utf8'), 'old');
   assert.ok(!existsSync(join(site, 'assets', 'js')));
   assert.ok(existsSync(join(site, 'assets')));
+});
+
+test('deploy logs a copy failure after the backup is complete', { skip: process.platform !== 'win32' }, (t) => {
+  const { site, pkg, run } = fixture(t, 'Remove-Item -LiteralPath (Join-Path $new "gone")');
+  writeFileSync(join(site, 'home'), 'old');
+  writeFileSync(join(pkg, 'home'), 'new');
+  writeFileSync(join(pkg, 'gone'), 'added');
+  run('deploy', 1);
+  assert.equal(readFileSync(join(site, 'home'), 'utf8'), 'new');
+  assert.match(readFileSync(`${site}.aca-log.txt`, 'utf8'), /deploy \S+ copy failed \|/);
 });
 
 test('check explains why a fully excluded package is empty', { skip: process.platform !== 'win32' }, (t) => {
