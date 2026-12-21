@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import OSS from 'ali-oss';
 import { targetLease } from '../dist/lease.js';
-import { exists, list, readableWithoutCredentials, signForEcs, viaOss } from '../dist/oss.js';
+import { exists, list, readableWithoutCredentials, signForServer, viaOss } from '../dist/oss.js';
 
 function fixture(t, cname, securityToken) {
   const keys = { accessKeyId: 'test', accessKeySecret: 'test', securityToken };
@@ -50,20 +50,27 @@ test('a listing missing the new lease stops acquisition and releases the claim',
 for (const [token, max] of [[undefined, 604800], ['temporary', 43200]]) {
   test(`output timeouts above ${max}s with ${token ? 'STS' : 'long-term credentials'} stop before execution`, async (t) => {
     const { cfg, request } = fixture(t, undefined, token);
-    await assert.rejects(viaOss(cfg, 'run', max + 1, assert.fail, assert.fail), new RegExp(`${max} seconds`));
+    await assert.rejects(viaOss(cfg, 'mi-test', 'run', max + 1, assert.fail, assert.fail), new RegExp(`${max} seconds`));
     assert.equal(request.mock.callCount(), 0);
   });
 }
 
-test('ECS downloads and uploads use V4 on the internal endpoint even with a custom domain', async (t) => {
-  const { cfg } = fixture(t, 'files.example.com');
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
-  const get = new URL(await signForEcs(cfg, 'a/b', 300));
-  const put = new URL(await signForEcs(cfg, 'a/b', 300, 'PUT'));
-  for (const url of [get, put]) {
-    assert.equal(url.origin + url.pathname, 'https://example-bucket.oss-cn-beijing-internal.aliyuncs.com/a/b');
-    assert.equal(url.searchParams.get('x-oss-signature-version'), 'OSS4-HMAC-SHA256');
-    assert.equal(url.searchParams.get('x-oss-expires'), '300');
-  }
-  assert.notEqual(get.searchParams.get('x-oss-signature'), put.searchParams.get('x-oss-signature'));
-});
+for (const [instance, cname, host] of [
+  ['mi-1', undefined, 'example-bucket.oss-cn-beijing.aliyuncs.com'],
+  ['office', 'files.example.com', 'files.example.com'],
+  ['mi-alias', 'files.example.com', 'example-bucket.oss-cn-beijing-internal.aliyuncs.com'],
+]) {
+  test(`V4 downloads and uploads for ${instance} use ${host}`, async (t) => {
+    const { cfg } = fixture(t, cname);
+    cfg.instances = { office: 'mi-1', 'mi-alias': 'i-2' };
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    const get = new URL(await signForServer(cfg, instance, 'a/b', 300));
+    const put = new URL(await signForServer(cfg, instance, 'a/b', 300, 'PUT'));
+    for (const url of [get, put]) {
+      assert.equal(url.origin + url.pathname, `https://${host}/a/b`);
+      assert.equal(url.searchParams.get('x-oss-signature-version'), 'OSS4-HMAC-SHA256');
+      assert.equal(url.searchParams.get('x-oss-expires'), '300');
+    }
+    assert.notEqual(get.searchParams.get('x-oss-signature'), put.searchParams.get('x-oss-signature'));
+  });
+}

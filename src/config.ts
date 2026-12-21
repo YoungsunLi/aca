@@ -152,6 +152,9 @@ function newCredential() {
   });
 }
 
+export const isInstanceId = (id: unknown) => typeof id === 'string' && /^m?i-\S+$/.test(id);
+export const isManaged = (id: string) => id.startsWith('mi-');
+
 /** 配置里的实例可以写别名，也可以直接写实例 ID */
 export const instanceId = (aliases: Config['instances'], name: string) => Object.hasOwn(aliases, name) ? aliases[name] : name;
 
@@ -160,7 +163,7 @@ export function instancesById(aliases: Config['instances'], names: string[], req
   const first = new Map<string, string>();
   for (const name of names) {
     const id = instanceId(aliases, name);
-    if (requireUniqueFor && (!name || typeof name !== 'string' || typeof id !== 'string' || !/^m?i-\S+$/.test(id))) {
+    if (requireUniqueFor && (!name || typeof name !== 'string' || !isInstanceId(id))) {
       throw new Error(`${requireUniqueFor}: "${name}" is neither an instance ID nor an alias for one`);
     }
     const previous = first.get(id);

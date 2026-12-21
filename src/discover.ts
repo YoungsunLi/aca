@@ -1,4 +1,4 @@
-import { type Config, instancesById } from './config.ts';
+import { type Config, instanceId, instancesById, isInstanceId } from './config.ts';
 import { Ecs, queryServers, records } from './ecs.ts';
 import { renderScript } from './ps.ts';
 
@@ -12,26 +12,38 @@ const DAY = 86_400_000;
 
 type Discovery = { found: Found[]; failures: string[]; notes: string[]; draft: Draft };
 
-export async function discover(cfg: Config, names: string[]): Promise<Discovery> {
+export async function discover(cfg: Config, names: string[], managed = false): Promise<Discovery> {
   const aliasOf = instancesById(cfg.instances, Object.keys(cfg.instances));
   const servers = [];
   if (names.length) {
+    if (managed) throw new Error('Pass either --managed for all online Windows managed instances or a list of instance IDs or aliases');
     for (const [id, name] of instancesById(cfg.instances, names)) servers.push({ id, label: aliasOf.get(id) ?? name });
   } else {
-    // 配置里没有别名的，用实例名当别名，重名的用实例 ID
-    const all = await new Ecs(cfg).listInstances();
+    const ecs = new Ecs(cfg);
+    const all = managed
+      ? (await ecs.listManagedInstances()).map(({ instanceId, instanceName, osType, connected }) => ({
+        id: instanceId, name: instanceName, eligible: connected && osType?.toLowerCase() === 'windows',
+      }))
+      : (await ecs.listInstances()).map(({ id, name, osType, status }) => ({ id, name, eligible: status === 'Running' && osType === 'windows' }));
+    // 实例名不能遮住配置里直接用的实例 ID，否则采纳草稿后原有站点就会发到另一台服务器。
     const counts = new Map<string, number>();
-    for (const { name } of all) counts.set(name, (counts.get(name) ?? 0) + 1);
-    for (const { id, name, osType, status } of all) {
-      if (osType !== 'windows' || status !== 'Running') continue;
-      const label = aliasOf.get(id) ?? (name && counts.get(name) === 1 && !Object.hasOwn(cfg.instances, name) ? name : id);
+    for (const { name } of all) if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+    for (const { id, name, eligible } of all) {
+      if (!eligible) continue;
+      if (!id) throw new Error(`Missing instance ID for ${name} in ${cfg.region}`);
+      const usable = name && !isInstanceId(name) && counts.get(name) === 1 && !Object.hasOwn(cfg.instances, name);
+      const label = aliasOf.get(id) ?? (usable ? name : id);
       servers.push({ id, label });
     }
   }
   const failures: string[] = [];
   const found: Found[] = [];
   const script = renderScript('discover', {}, ['target', 'newest', 'service']);
-  const outputs = await queryServers(cfg, servers.map((s) => s.id), script, TIMEOUT);
+  // aca 发命令时还会解析别名，别让与实例 ID 同名的别名把盘点发到另一台服务器。
+  const outputs = await queryServers(cfg, servers.map(({ id }) => {
+    if (instanceId(cfg.instances, id) !== id) throw new Error(`Instance ID ${id} is also an alias for another server; rename the alias before discovery`);
+    return id;
+  }), script, TIMEOUT);
   for (const [i, r] of outputs.entries()) {
     const { label } = servers[i];
     if (r instanceof Error) failures.push(`${label}: ${r.message.split('\n')[0]}`);

@@ -7,10 +7,10 @@ import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { ZipArchive } from 'archiver';
 import { type Config, getSite, getTarget, targetVars } from './config.ts';
-import { Ecs, inParallel, preparePowerShell, type RunResult } from './ecs.ts';
+import { Ecs, inParallel, type PowerShellCommand, preparePowerShell, type RunResult } from './ecs.ts';
 import { lbOf, outOfLb } from './lb.ts';
 import { targetLease } from './lease.ts';
-import { exists, policyIsPublic, readableWithoutCredentials, sha256Stream, signForEcs, upload } from './oss.ts';
+import { exists, policyIsPublic, readableWithoutCredentials, serverNetwork, sha256Stream, signForServer, upload } from './oss.ts';
 import { renderScript, targetLibs } from './ps.ts';
 
 export type DeployOptions = { check?: boolean; message?: string; force?: boolean; skipStage?: boolean; fromStage?: boolean };
@@ -70,15 +70,15 @@ export async function* deploy(cfg: Config, name: string, path: string | undefine
       message ? '; shorten -m' : '',
     );
     // 下载解压和预检查的几步各自一条命令，合在一起超出 RunCommand 的 24 KB；签名 URL 和 exclude 长度不定，只有下载那条带它们
+    const downloads = await prepareDownloads(cfg, instances, object, timeout, { ...vars, EXCLUDE: exclude.join('\n') });
     const scripts = [
-      renderScript('fetch', { ...vars, URL: await signForEcs(cfg, object, timeout), EXCLUDE: exclude.join('\n') }, ['hash']),
       renderScript('check', vars, [...inspection, 'after']),
       renderScript('analyze', { ...vars, OVERWRITE_CONFIG: String(overwriteConfig) }, [...libs, 'config']),
       renderScript('refs', vars, [...libs, 'after']),
     ].map((script) => preparePowerShell(script));
     const checks = await inParallel(cfg, instances, async (instance): Promise<[string, RunResult]> => {
-      let r = await ecs.runPowerShell(instance, scripts[0], timeout);
-      for (const script of scripts.slice(1)) {
+      let r = await ecs.runPowerShell(instance, downloads.get(instance)!, timeout);
+      for (const script of scripts) {
         if (r.status !== 'Success') break;
         const next = await ecs.runPowerShell(instance, script, timeout);
         r = { ...next, output: r.output + next.output, dropped: r.dropped + next.dropped };
@@ -97,6 +97,23 @@ export async function* deploy(cfg: Config, name: string, path: string | undefine
   } finally {
     await held?.release();
   }
+}
+
+// 同一个包按内外网各签一次，发出第一条命令前就检查两种 URL 对应的脚本长度。
+async function prepareDownloads(cfg: Config, instances: string[], object: string, timeout: number, vars: Record<string, string>) {
+  const commands = new Map<string, PowerShellCommand>();
+  const downloads = new Map<string, PowerShellCommand>();
+  for (const instance of instances) {
+    const network = serverNetwork(cfg, instance);
+    let command = commands.get(network);
+    if (!command) {
+      const url = await signForServer(cfg, instance, object, timeout);
+      command = preparePowerShell(renderScript('fetch', { ...vars, URL: url }, ['hash']));
+      commands.set(network, command);
+    }
+    downloads.set(instance, command);
+  }
+  return downloads;
 }
 
 // 写临时文件时算哈希，再上传这份快照：构建可能同时在改写目录或 zip，

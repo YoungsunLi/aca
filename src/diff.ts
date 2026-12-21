@@ -43,6 +43,7 @@ export async function diff(cfg: Config, name: string, sub: string): Promise<Drif
 async function listFiles(cfg: Config, ecs: Ecs, vars: Record<string, string>, instance: string): Promise<Listing> {
   const { result, got } = await viaOss(
     cfg,
+    instance,
     'diff',
     TIMEOUT,
     (oss) => ecs.runPowerShell(instance, renderScript('diff', { ...vars, ...oss }, [...targetLibs(cfg, vars.NAME), 'hash', 'upload']), TIMEOUT),

@@ -16,7 +16,8 @@ function fixture(t, output) {
     sites: { a: { instances: ['web'] } }, services: { b: { instances: ['i-1'], dir: 'D:\\b' } },
     credential: { getCredential: async () => {} },
   };
-  t.mock.method(Ecs.prototype, 'listInstances', assert.fail);
+  const ecs = t.mock.method(Ecs.prototype, 'listInstances', assert.fail);
+  const managed = t.mock.method(Ecs.prototype, 'listManagedInstances', assert.fail);
   const run = t.mock.method(Ecs.prototype, 'runPowerShell', async () => ({ status: 'Success', output, dropped: 0 }));
   function load() {
     const dir = mkdtempSync(join(tmpdir(), 'aca-config-'));
@@ -29,7 +30,7 @@ function fixture(t, output) {
     writeFileSync(process.env.ACA_CONFIG, JSON.stringify(cfg));
     return loadConfig();
   }
-  return { cfg, run, load };
+  return { cfg, run, load, ecs, managed };
 }
 
 test('OSS can be omitted until a command needs the bucket', (t) => {
@@ -83,6 +84,42 @@ test('discover queries an explicit instance once without listing the region', as
   const { draft } = await discover(cfg, ['web', 'i-1']);
   assert.equal(run.mock.callCount(), 1);
   assert.deepEqual(draft.sites.app.instances, ['web']);
+});
+
+test('discover defaults to running Windows ECS instances only', async (t) => {
+  const { cfg, run, ecs } = fixture(t, '');
+  ecs.mock.mockImplementation(async () => [
+    { id: 'i-1', osType: 'windows', status: 'Running' },
+    { id: 'i-2', osType: 'windows', status: 'Stopped' },
+    { id: 'i-3', osType: 'linux', status: 'Running' },
+  ]);
+  await discover(cfg, []);
+  assert.deepEqual(run.mock.calls.map((c) => c.arguments[0]), ['i-1']);
+});
+
+test('discover --managed drafts only online Windows servers and keeps configured aliases', async (t) => {
+  const row = 'site\tapp\tStarted\tD:\\app\t\t\tTrue';
+  const { cfg, run, managed } = fixture(t, `${row}\t${row.length}`);
+  cfg.instances.office = 'mi-1';
+  managed.mock.mockImplementation(async () => [
+    { instanceId: 'mi-1', instanceName: 'old', osType: 'Windows', connected: true },
+    { instanceId: 'mi-2', instanceName: 'shop', osType: 'Windows', connected: true },
+    { instanceId: 'mi-3', osType: 'Windows', connected: false },
+    { instanceId: 'mi-4', osType: 'Linux', connected: true },
+    { instanceId: 'mi-5', instanceName: 'i-1', osType: 'Windows', connected: true },
+  ]);
+  const { draft } = await discover(cfg, [], true);
+  assert.deepEqual(run.mock.calls.map((c) => c.arguments[0]), ['mi-1', 'mi-2', 'mi-5']);
+  assert.deepEqual(draft.instances, { shop: 'mi-2' });
+  assert.deepEqual(draft.sites.app.instances, ['office', 'shop', 'mi-5']);
+});
+
+test('an alias matching a managed instance ID cannot redirect discovery to ECS', async (t) => {
+  const { cfg, run, managed } = fixture(t);
+  cfg.instances['mi-1'] = 'i-1';
+  managed.mock.mockImplementation(async () => [{ instanceId: 'mi-1', osType: 'Windows', connected: true }]);
+  await assert.rejects(discover(cfg, [], true), /mi-1.*alias/);
+  assert.equal(run.mock.callCount(), 0);
 });
 
 test('status splits an oversized group and keeps the results in config order', async (t) => {

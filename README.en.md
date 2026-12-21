@@ -10,7 +10,7 @@
 
 </div>
 
-Deploy IIS sites and Windows services to Windows ECS instances automatically, roll them back, run PowerShell, and check or replace SSL certificates.
+Deploy IIS sites and Windows services to Windows ECS instances and [Cloud Assistant managed instances](#cloud-assistant-managed-instances), roll them back, run PowerShell, and check or replace SSL certificates.
 
 > **[Use Remote Desktop through Alibaba Cloud even without a cloud server](#remote-desktop)**
 >
@@ -31,6 +31,7 @@ Deploy IIS sites and Windows services to Windows ECS instances automatically, ro
 ## Contents
 
 - [Install](#install)
+- [Cloud Assistant managed instances](#cloud-assistant-managed-instances)
 - [Remote Desktop](#remote-desktop): [`aca rdp`](#aca-rdp)
 - [Configuration](#configuration): [Applications under a site](#applications-under-a-site), [Credentials and permissions](#credentials-and-permissions)
 - [Constraints](#constraints)
@@ -51,21 +52,28 @@ aca skill install  # the skill for Claude Code and Codex; run it again after upg
 
 Other AI agents that support the open Agent Skills standard can install it with `npx skills add YoungsunLi/aca -g`, which asks which AI agents to install it for; it installs the latest skill on GitHub, which may not match your aca version.
 
+## Cloud Assistant managed instances
+
+For software running on a Windows PC or server on a customer's private network, you can use aca to inventory sites and services, transfer files, deploy, troubleshoot and roll back without a public IP. The Cloud Assistant client connects out to Alibaba Cloud. You don't need to expose inbound ports or enable Remote Desktop.
+
+- **Permissions**: only run a registration script from an Alibaba Cloud account you trust. That account can run commands as SYSTEM.
+- **Data flow**: scripts and command output pass through Alibaba Cloud. Deployment packages and file transfers go through a private OSS bucket. Servers use time-limited signed URLs over HTTPS on the internet and don't need an AccessKey installed. Confirm that the customer allows this data to leave their network before registering. See [Constraints](#constraints).
+- **Cost**: managed instances themselves are free. OSS charges for storage, requests and outbound internet traffic, including each server's package download even with `--check`.
+
+1. Check the [Cloud Assistant requirements](https://www.alibabacloud.com/help/en/ecs/user-guide/manage-servers-that-are-not-provided-by-alibaba-cloud). In Cloud Assistant, choose a region and create a registration code under managed instances. Run the registration script as an administrator on the remote machine.
+2. Set up [credentials](#credentials-and-permissions) locally and put the registration region in `~/.aca/config.json`, e.g. `{"region":"cn-hangzhou"}`. Run `aca instances --managed` to find the instance ID (starts with `mi-`). `online` only means the Cloud Assistant client is connected.
+3. Before deploying, run `aca discover <instance-id>` to inventory that server and use the draft to fill in the [configuration](#configuration). Commands and config accept IDs or aliases for both managed instances and ECS instances (`i-`). Only on ECS can aca take servers out of a load balancer and put them back.
+
 ## Remote Desktop
 
-Use `aca rdp` to connect to ECS instances or to machines registered with Cloud Assistant, such as a development machine, a test VM on your office network or a server on another cloud. The Cloud Assistant client initiates the connection to Alibaba Cloud, and aca uses [Session Manager](https://www.alibabacloud.com/help/en/ecs/user-guide/connect-to-an-instance-by-using-session-manager-2/) to forward your local RDP connection to port 3389 on the remote machine.
+aca uses [Session Manager](https://www.alibabacloud.com/help/en/ecs/user-guide/connect-to-an-instance-by-using-session-manager-2/) to forward your local RDP connection to port 3389 on the remote machine. Session Manager itself is free. You don't need to configure OSS for Remote Desktop.
 
-- **Requirements**: the remote machine must support [Windows Remote Desktop hosting](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access). Outside ECS, it must also meet the [Cloud Assistant managed instance requirements](https://www.alibabacloud.com/help/en/ecs/user-guide/manage-servers-that-are-not-provided-by-alibaba-cloud). Session Manager requires version 2.1.3.256 or later of the Cloud Assistant client for Windows.
-- **Cost**: Alibaba Cloud doesn't charge for managed instances or Session Manager. You don't need to configure OSS for Remote Desktop.
-- **Best for**: text-heavy tasks like remote vibe coding, checking job progress, editing settings and troubleshooting. Each session is capped at 200 kbit/s (about 25 KB/s), so it's not suited to gaming or watching videos. If the server can reach the internal OSS endpoint, use `aca push` and `aca pull` to move files.
-
-1. **Register with Cloud Assistant** (skip for ECS): in Cloud Assistant, choose a region and create a registration code under managed instances. Run the registration script as an administrator on the remote machine. Only use a script from a trusted Alibaba Cloud account: it can run commands as SYSTEM.
-2. **Enable Remote Desktop**: enable Session Manager for the Alibaba Cloud account and Windows Remote Desktop on the remote machine.
-3. **Set up your local machine**: [install aca](#install) and set up [credentials](#credentials-and-permissions) with the `ecs:DescribeCloudAssistantStatus` and `ecs:StartTerminalSession` RAM permissions. Put the registration region or ECS region in `~/.aca/config.json`, e.g. `{"region":"cn-hangzhou"}`.
+1. **Enable Remote Desktop**: outside ECS, [register with Cloud Assistant](#cloud-assistant-managed-instances) first. Enable Session Manager for the Alibaba Cloud account and [Windows Remote Desktop](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access) on the remote machine. Session Manager requires version 2.1.3.256 or later of the Cloud Assistant client for Windows.
+2. **Set up your local machine**: [install aca](#install) and set up [credentials](#credentials-and-permissions) with the `ecs:DescribeCloudAssistantStatus` and `ecs:StartTerminalSession` RAM permissions. Put the registration region or ECS region in `~/.aca/config.json`, e.g. `{"region":"cn-hangzhou"}`.
 
 ### `aca rdp`
 
-Run `aca instances --managed` to find the managed instance ID (also requires `ecs:DescribeManagedInstances`). `online` only means the Cloud Assistant client is connected. Run `aca rdp <instance-id>` to connect. Managed instance IDs start with `mi-` and ECS instance IDs with `i-`.
+Run `aca rdp <instance-id>` to connect. Each session is capped at 200 kbit/s (about 25 KB/s), suitable for reviewing code, editing settings and troubleshooting, not gaming or watching videos. Use `aca push` and `aca pull` to transfer files.
 
 To connect to your development machine using the alias `home`, put its region and instance ID in your local config:
 
@@ -82,9 +90,9 @@ aca rdp home
 
 ## Configuration
 
-Set up [credentials](#credentials-and-permissions) and write a config at `~/.aca/config.json` or the path in `ACA_CONFIG`. To list ECS instances, open a remote desktop or run PowerShell (without `-o`) by instance ID, the config needs only the region, e.g. `{"region":"cn-hangzhou"}`.
+Set up [credentials](#credentials-and-permissions) and write a config at `~/.aca/config.json` or the path in `ACA_CONFIG`. To list instances, open a remote desktop or run PowerShell (without `-o`) by instance ID, the config needs only the region, e.g. `{"region":"cn-hangzhou"}`.
 
-- Before deploying, run `aca discover` and use the draft it prints for `instances`, `sites` and `services`. It checks running Windows ECS instances by default and skips services installed under Windows, Program Files or ProgramData.
+- Before deploying, run `aca discover` and use the draft it prints for `instances`, `sites` and `services`. By default aca checks running Windows ECS instances only. With `--managed` it checks online Windows managed instances instead. It skips services installed under Windows, Program Files or ProgramData.
 - **Commands that require `oss.bucket`**: `deploy`, `run -o`, `pull`, `push`, `logs`, `events`, `diff`, `certs replace`, `rollback`, `reboot` and `lb restore`, except for `rollback --check`, `reboot --check` and `certs replace --check` with a thumbprint.
 
 ```json
@@ -145,7 +153,7 @@ Credentials are resolved by the Alibaba Cloud SDK's [default credential chain](h
 
 | Product | Permissions |
 | --- | --- |
-| ECS | `ecs:DescribeInstances`, `ecs:DescribeCloudAssistantStatus` (`aca rdp` and the Cloud Assistant column of `aca instances`), `ecs:RunCommand`, `ecs:DescribeInvocationResults`, `ecs:StartTerminalSession` (`aca rdp`), `ecs:DescribeManagedInstances` (`aca instances --managed` only) |
+| ECS | `ecs:RunCommand`, `ecs:DescribeInvocationResults` (running scripts), `ecs:DescribeInstances` (listing or discovering ECS instances in the region), `ecs:DescribeManagedInstances` (`aca instances --managed` and `aca discover --managed`), `ecs:DescribeCloudAssistantStatus` (`aca rdp` and the Cloud Assistant column of `aca instances`), `ecs:StartTerminalSession` (`aca rdp`) |
 | OSS | `oss:PutObject`, `oss:GetObject`, `oss:ListObjects`, `oss:GetBucketPolicyStatus`, `oss:DeleteObject`; on a versioned bucket, `run -o`, `pull`, `push`, `logs`, `events`, `diff` and `certs replace` need `oss:DeleteObjectVersion` to delete the files they pass through OSS |
 | CLB | For sites with `clb`: `slb:DescribeLoadBalancerListeners`, `slb:DescribeHealthStatus`; plus `slb:DescribeLoadBalancerAttribute`, `slb:SetBackendServers` for an instance ID, or `slb:DescribeVServerGroupAttribute`, `slb:SetVServerGroupAttribute`, `slb:DescribeRules` for a vServer group ID |
 | ALB | For sites with `alb`: `alb:ListServerGroupServers`, `alb:UpdateServerGroupServersAttribute`, `alb:ListServerGroups`, `alb:ListListeners`, `alb:GetListenerHealthStatus` |
@@ -157,14 +165,15 @@ Credentials are resolved by the Alibaba Cloud SDK's [default credential chain](h
 
 ## Constraints
 
-- **When using OSS, the servers and the bucket must be in the same region**. Servers use the OSS internal network. If this machine can't use the default public endpoint, set `oss.cname` to a [custom domain bound to the bucket](https://www.alibabacloud.com/help/en/oss/user-guide/access-buckets-via-custom-domain-names), e.g. `files.example.com`. It must connect directly to OSS over HTTPS, without a CDN that could serve stale leases.
+- **The bucket must be in `region`**, the ECS region or the managed instance registration region. ECS uses the internal OSS endpoint. This machine and managed instances use the public endpoint. If you can't use the default public domain, set `oss.cname` to a [custom domain bound to the bucket](https://www.alibabacloud.com/help/en/oss/user-guide/access-buckets-via-custom-domain-names), e.g. `files.example.com`. It must connect directly to OSS over HTTPS, without a CDN that could serve stale leases.
 - **Servers need the [Cloud Assistant client](https://www.alibabacloud.com/help/en/ecs/user-guide/install-the-cloud-assistant-agent#775c8cd747xcj) 2.0.0.612 or later** (preinstalled on servers created from public images since December 2017, and it updates itself); earlier versions abort aca's commands.
 - **On servers whose system locale is not English (United States), characters outside GBK (e.g. ä, emoji) in the output turn into question marks**; Chinese is not affected.
 - **On Server 2019 and earlier, `aca events` can't list the logs a .NET application writes under the .NET Runtime source**, except the one for a crash.
 - **A site or service directory must be a plain directory on a local drive**, not a drive root or a UNC path, and not nested inside another site's or service's directory ([applications under a site](#applications-under-a-site) aside): backups and the deploy log live next to it.
 - **Don't manually delete the `<root>.bak-<time>` backups or `<root>.aca-*` files next to that directory**: if the records show that any server lacks a backup needed for the rollback, aca stops before rolling back any server. With incomplete records, aca can still skip a deploy and restore a mix of files that was never deployed.
 - **This machine and the servers must be in the same time zone**: the pre-check compares file times in the package with the copies on the server to catch a stale build, and the zip stores local time.
-- **Packages (`--check` uploads too) stay in OSS under `oss.prefix`, named by their SHA-256**; aca doesn't delete them, so set up a lifecycle rule on the bucket to expire them. `--from-stage` takes the staging site's package from there, so allow more days than you take from deploying to the staging site to deploying production.
+- **`exclude` does not filter transfers**: even with `deploy --check`, aca uploads local packages to OSS and every target server downloads and extracts the entire package. Before packaging, move any secrets or config the customer must not receive out of the publish directory.
+- **Packages stay in OSS under `oss.prefix`, named by their SHA-256**; aca doesn't delete them, so set up a lifecycle rule on the bucket to expire them. `--from-stage` takes the staging site's package from there, so allow more days than you take from deploying to the staging site to deploying production.
 - **The bucket must be private, and its hotlink protection must allow an empty Referer** (the servers download packages without a Referer): packages are not encrypted, so before every deploy aca makes sure they can't be read anonymously, and stops with an error otherwise.
 - **`run -o`, `pull`, `push`, `logs`, `events`, `diff` and `certs replace` pass files through OSS**: aca encrypts them with a one-time key and deletes them once read, but the key and the PFX password stay in the Cloud Assistant invocation history, where anyone who can read it sees them.
 - **Only one deploy or rollback runs on a site or service at a time**: aca relies on a lease under `oss.prefix` on OSS, so when several people deploy the same sites, configure the same bucket and `oss.prefix`, or nothing stops them deploying at once.
@@ -179,7 +188,8 @@ Every command prints plain text and exits non-zero on failure; see `aca <command
 aca instances                                   # list ECS instances in the region and their Cloud Assistant client versions
 aca instances --managed                         # list only Cloud Assistant managed instances in the region and their connection status
 aca discover                                    # list sites and services on running Windows ECS instances, with a config draft
-aca discover web1 web2                          # only these servers
+aca discover --managed                          # inventory online Windows managed instances only
+aca discover web1 web2                          # only these servers; ECS and managed instances can be mixed
 aca sites                                       # list the configured sites with their project, publish directory and servers
 aca services                                    # list the configured Windows services with their directory on the servers
 ```
@@ -318,7 +328,9 @@ On every server of the configured sites, aca does a TLS handshake on the server 
 
 ### `aca certs replace`
 
-On the same servers, aca switches every HTTPS binding that uses a certificate with the same subject name (e.g. `*.a.com`) to this certificate, sites missing from the config included; the old certificates stay on the servers.
+**If any configured site runs on a managed instance, specify the servers with `--instances`**, e.g. `aca certs replace ./a.pfx --instances web1 office --check`. You can select only servers of configured sites. If all are ECS instances, aca selects all by default. With a PFX or `--from-cloud`, aca sends the private key to every selected server, even with `--check` and even if no binding matches.
+
+On the selected servers, aca switches every HTTPS binding that uses a certificate with the same subject name (e.g. `*.a.com`) to this certificate, sites missing from the config included; the old certificates stay on the servers.
 
 - **It switches HTTP.sys binding entries, not sites**: non-SNI bindings share one IP:port entry, so switching one of those sites switches them all; `--check` lists the sites on each entry.
 - **When an entry to switch carries HTTP.sys settings beyond the IIS defaults** (client certificate negotiation, revocation checks and the like), aca reports an error, switches nothing on that server and leaves the servers after it alone, `--check` included: switching would drop those settings, so switch such entries by hand.

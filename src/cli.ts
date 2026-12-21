@@ -12,12 +12,14 @@ import { renderBare, renderScript, stateLibs } from './ps.ts';
 import type { Saved } from './pull.ts';
 import type { RdpOptions } from './rdp.ts';
 
-const program = new Command('aca').description('Run PowerShell on Windows ECS instances, open a remote desktop, and deploy or roll back IIS sites and Windows services through Alibaba Cloud Cloud Assistant')
+type InventoryOptions = { managed?: boolean };
+
+const program = new Command('aca').description('Run PowerShell, open a remote desktop, and deploy or roll back IIS sites and Windows services on Windows ECS and Cloud Assistant managed instances')
   .version(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version);
 
 program.command('instances').description('List ECS instances in the configured region with their Cloud Assistant status')
   .option('--managed', 'list Cloud Assistant managed instances instead of ECS instances')
-  .action(async ({ managed }: { managed?: boolean }) => {
+  .action(async ({ managed }: InventoryOptions) => {
     const { Ecs } = await import('./ecs.ts');
     const cfg = loadConfig();
     const ecs = new Ecs(cfg);
@@ -45,9 +47,10 @@ program.command('instances').description('List ECS instances in the configured r
   });
 
 program.command('discover [instances...]').description('List IIS sites and Windows services (excluding services under Windows, Program Files and ProgramData). Pass instance IDs or aliases, or omit them for all running Windows ECS instances in the region. Print draft config entries for unconfigured running sites and enabled services')
-  .action(async (names: string[]) => {
+  .option('--managed', 'query all online Windows managed instances instead of ECS instances; omit instance IDs and aliases')
+  .action(async (names: string[], { managed }: InventoryOptions) => {
     const { discover, printDiscovery } = await import('./discover.ts');
-    if (!printDiscovery(await discover(loadConfig(), names))) process.exitCode = 1;
+    if (!printDiscovery(await discover(loadConfig(), names, managed))) process.exitCode = 1;
   });
 
 program.command('sites').description('List configured sites with their project, publish directory on this machine and instances').action(() => {
@@ -121,7 +124,7 @@ tailOptions(program.command('events <target>').description('Print the Windows ev
   });
 
 program.command('deploy <target> [path]').description('Deploy a directory or zip to a configured IIS site or Windows service: pre-check every server, then deploy one server at a time; path defaults to its publish directory')
-  .option('-c, --check', 'upload and pre-check every server only: list the files to overwrite and add, without stopping the site or service')
+  .option('-c, --check', 'pre-check without stopping the site or service: every server downloads the whole package, including excluded files, and lists files to overwrite and add')
   .option('-m, --message <text>', 'note for the deploy log on the server, e.g. the commit range or branch')
   .option('-f, --force', 'deploy even if the package has files older than those on the server, assembly references that would fail to load, or needs a runtime the server lacks')
   .option('--skip-stage', 'do not require the package to be the latest deploy on the stage site')
@@ -187,7 +190,9 @@ certs.command('cloud').description('List the unexpired certificates in Certifica
     for (const c of list) console.log([c.id, c.name, c.common, c.expires, c.days, c.status].join('\t'));
   });
 
-certs.command('replace [source]').description('On every server of the configured sites, switch every HTTPS binding that uses a certificate with the same name to the source: a PFX file, or the thumbprint of a certificate already on the servers (to switch back)')
+certs.command('replace [source]').description('Replace certificates with the same subject name on all HTTPS bindings of the selected servers. Pass a PFX file or the thumbprint of an installed certificate. With a PFX or --from-cloud, even --check sends the private key to every selected server')
+  .usage('[source] [options]')
+  .option('--instances <instances...>', 'only these servers of configured sites, by ID or alias. Required if any site uses a managed instance; otherwise defaults to all site servers')
   .option('--from-cloud <id>', 'certificate ID from aca certs cloud: aca downloads its PEM and builds the PFX on this machine instead')
   .option('--password-file <file>', 'file holding the PFX password')
   .option('-c, --check', 'only list the bindings each server would switch')
@@ -197,13 +202,7 @@ certs.command('replace [source]').description('On every server of the configured
     if (fromCloud && (source || passwordFile)) throw new Error('--from-cloud takes no source and no --password-file: aca builds the PFX itself, with a password of its own');
     const cfg = loadConfig();
     const { readSource, replaceCert } = await import('./certs.ts');
-    let cert;
-    if (fromCloud) {
-      // 没配中转用的 bucket 就不要下载私钥，--check 也要把 PFX 传到服务器。
-      void cfg.oss;
-      const { cloudSource } = await import('./cas.ts');
-      cert = await cloudSource(cfg, fromCloud);
-    } else cert = readSource(source, passwordFile);
+    const cert = fromCloud ? { kind: 'cloud' as const, id: fromCloud } : readSource(source, passwordFile);
     await reportEach(replaceCert(cfg, cert, opts));
   });
 

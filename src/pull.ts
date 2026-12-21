@@ -20,7 +20,7 @@ export async function push(cfg: Config, instance: string, local: string, remote:
   if (!win32.isAbsolute(remote)) throw new Error(`"${remote}" is not an absolute path on the server, like C:\\Windows\\Temp`);
   const file = await uploadEncrypted(cfg, 'push', local);
   try {
-    return await new Ecs(cfg).runPowerShell(instance, renderScript('push', { PATH: remote, NAME: basename(local), URL: await file.sign(1800), KEY: file.key, SHA256: file.sha256 }), 1800);
+    return await new Ecs(cfg).runPowerShell(instance, renderScript('push', { PATH: remote, NAME: basename(local), URL: await file.sign(instance, 1800), KEY: file.key, SHA256: file.sha256 }), 1800);
   } finally {
     await file.remove();
   }
@@ -34,6 +34,7 @@ export async function save(cfg: Config, instance: string, dest: string, kind: st
   try {
     const { result } = await viaOss(
       cfg,
+      instance,
       kind,
       timeout,
       (vars) => new Ecs(cfg).runPowerShell(instance, script(vars), timeout),

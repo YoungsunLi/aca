@@ -33,6 +33,7 @@ async function readTail(cfg: Config, script: string, instances: string[], vars: 
     try {
       const { result, got } = await viaOss(
         cfg,
+        instance,
         script,
         TIMEOUT,
         (oss) => ecs.runPowerShell(instance, renderScript(script, { ...all, ...oss }, libs), TIMEOUT),
