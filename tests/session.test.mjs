@@ -175,9 +175,11 @@ test('replaces an old connection without letting its late API result affect the 
   await until(() => s.inputBytes === 3);
   assert.equal(f.sessions.length, 1);
   assert.equal(f.tunnel.hasClient(), true);
+  const warn = t.mock.method(console, 'error', () => {});
   s.ws.terminate();
   current.resume();
   await until(() => current.destroyed);
+  assert.match(warn.mock.calls[0].arguments[0], /WARN: Cloud Assistant Session Manager .*waiting for .*reconnect/);
   await f.connect();
   await f.session(1);
 });
@@ -196,6 +198,38 @@ test('detects a client disconnect while its cloud session is still opening', asy
   await f.session();
   assert.equal(f.tunnel.hasClient(), true);
 });
+
+for (const scenario of ['before first reply', 'exit', 'reconnect', 'idle']) {
+  test(`local RDP client resets the connection: ${scenario}`, async (t) => {
+    const f = await fixture(t);
+    const warn = t.mock.method(console, 'error', () => {});
+    const info = t.mock.method(console, 'log', () => {});
+    const client = await f.connect();
+    const s = await f.session();
+    f.ready(s);
+    client.write('request');
+    await until(() => s.inputBytes === 7);
+    if (scenario !== 'before first reply') {
+      s.ws.send(frame(1, Buffer.from('reply'), 1, 1));
+      await once(client, 'data');
+    }
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    client.resetAndDestroy();
+    await until(() => s.messages.some((m) => m.type === 3));
+    assert.equal(f.tunnel.hasClient(), false);
+    if (scenario === 'exit') await f.tunnel.close();
+    if (scenario === 'reconnect') {
+      await f.connect();
+      await f.session(1);
+    }
+    t.mock.timers.tick(5000);
+    t.mock.timers.reset();
+    if (scenario === 'before first reply') assert.match(warn.mock.calls[0].arguments[0], /WARN: Local remote desktop connection failed: .*ECONNRESET/);
+    else assert.equal(warn.mock.callCount(), 0);
+    if (scenario === 'idle') assert.match(info.mock.calls[0].arguments[0], /disconnected.*still open/);
+    else assert.equal(info.mock.callCount(), 0);
+  });
+}
 
 for (const [reason, reply, expectHint] of [['ShellExited', '', true], ['ShellExited', 'data', false], ['Timeout', '', false]]) {
   test(`RDP port hint: ${reason} ${reply ? 'after' : 'before'} the first reply`, async (t) => {
