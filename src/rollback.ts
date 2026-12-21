@@ -21,20 +21,27 @@ export async function planRollback(cfg: Config, name: string, deployId?: string)
     const instance = target.instances[i];
     if (r instanceof Error) throw r;
     if (r.status !== 'Success') throw new Error(`${instance}: failed to list backups: ${r.output.trim() || r.error}`);
-    if (r.dropped) throw new Error(`${instance}: Cloud Assistant truncated the backup list by ${r.dropped} bytes; remove old backups before rolling back`);
-    // 只认符合格式的行，PowerShell 偶尔混进来的 WARNING 之类不能污染结果
-    const backups = [...r.output.matchAll(/^(\d{8}T\d{6}Z)\|(\d+)\|(\d+)\|(\d+)\|(.*?)\r?$/gm)].map(([, deployId, restored, added, bytes, log]) => (
+    if (r.dropped) throw new Error(`${instance}: Cloud Assistant truncated the backup list by ${r.dropped} bytes; cannot plan a safe rollback`);
+    // 只按 CR、LF 分行：多行正则的 ^ 还会匹配发布说明里的 Unicode 行分隔符。
+    const backups = [...r.output.matchAll(/(?:^|[\r\n])(\d{8}T\d{6}Z)\|(\d+)\|(\d+)\|(\d+)\|([^\r\n]*)/g)].map(([, deployId, restored, added, bytes, log]) => (
       { deployId, restored: Number(restored), added: Number(added), bytes: Number(bytes), log }
     ));
-    return { instance, backups, pruned: /^pruned\|(.+?)\r?$/m.exec(r.output)?.[1] ?? '' };
+    const gap = /(?:^|[\r\n])(pruned|missing)\|(\d{8}T\d{6}Z)\|(\d{8}T\d{6}Z)(?:[\r\n]|$)/.exec(r.output);
+    return { instance, backups, gap };
   });
   const ids = histories.flatMap(({ backups }) => backups.map((b) => b.deployId)).sort();
-  if (!ids.length) throw new Error(`${name} has no backups to roll back to`);
+  const since = deployId ?? ids.at(-1);
+  // 一台服务器退不全就整批停下，否则回退后各服务器的版本可能不一致。
+  for (const { instance, gap } of histories) {
+    if (!gap) continue;
+    const [, kind, missing, blockedThrough] = gap;
+    if (since && blockedThrough < since) continue;
+    const reason = kind === 'pruned' ? `has pruned its backup of deploy ${missing} (keep)` : `is missing its backup of deploy ${missing}`;
+    const order = blockedThrough > missing ? `; the log shows deploy ${blockedThrough} came before ${missing}` : '';
+    throw new Error(`${instance} ${reason}${order}. Cannot complete this rollback; redeploy an older build instead`);
+  }
+  if (!since) throw new Error(`${name} has no backups to roll back to`);
   if (deployId && !ids.includes(deployId)) throw new Error(`No server has a backup of deploy ${deployId}; list the backups that are left with aca rollback ${name} --check`);
-  const since = deployId ?? ids.at(-1)!;
-  // 清理掉的备份里有 since 或更晚的发布，这台服务器就退不全；跳过它只退其它服务器，各服务器的版本就不一致了
-  const broken = histories.find(({ pruned }) => pruned >= since);
-  if (broken) throw new Error(`${broken.instance} has pruned its backup of deploy ${broken.pruned} (keep), so it cannot roll back every deploy since ${since}; to go back further, redeploy an older build`);
   // 每台服务器要撤的发布次数不同，哪怕只有最后一台的命令超限，也不能先退前面的服务器
   const steps = histories.map(({ instance, backups }) => {
     const undo = backups.filter((b) => b.deployId >= since);
