@@ -49,6 +49,21 @@ for (const check of [true, false]) {
   });
 }
 
+test('a mixed deploy signs the same package for ECS and managed instances on different endpoints', async (t) => {
+  const { cfg, name, dir, run } = fixture(t);
+  cfg.instances.office = 'mi-test';
+  cfg.sites[name] = { instances: ['i-test', 'office'] };
+  const results = await Array.fromAsync(deploy(cfg, name, dir, { check: true }));
+  const urls = results.map(([server]) => {
+    const { commandContent } = run.mock.calls.find(({ arguments: [s] }) => s === server).arguments[1];
+    const script = Buffer.from(commandContent, 'base64').toString();
+    const encoded = /\$url = .*FromBase64String\('([^']+)'/.exec(script)[1];
+    return new URL(Buffer.from(encoded, 'base64').toString());
+  });
+  assert.deepEqual(urls.map((u) => u.host), ['example-bucket.oss-cn-hangzhou-internal.aliyuncs.com', 'example-bucket.oss-cn-hangzhou.aliyuncs.com']);
+  assert.equal(urls[0].pathname, urls[1].pathname);
+});
+
 test('an oversized rollback on the last server stops the first one from draining', async (t) => {
   const { cfg, name, run, takeOut } = fixture(t);
   cfg.sites[name].instances.push('i-last');

@@ -10,7 +10,7 @@
 
 </div>
 
-在 Windows ECS 上自动发布 IIS 站点和 Windows 服务，也能回退、执行 PowerShell、检查和更换 SSL 证书。
+在 Windows ECS 和[云助手托管实例](#云助手托管实例)上自动发布 IIS 站点和 Windows 服务，也能回退、执行 PowerShell、检查和更换 SSL 证书。
 
 > **[没有云服务器，也能通过阿里云打开远程桌面](#远程桌面)**
 >
@@ -31,6 +31,7 @@
 ## 目录
 
 - [安装](#安装)
+- [云助手托管实例](#云助手托管实例)
 - [远程桌面](#远程桌面)：[`aca rdp`](#aca-rdp)
 - [配置](#配置)：[站点下的应用程序](#站点下的应用程序)、[凭证和权限](#凭证和权限)
 - [约束](#约束)
@@ -51,21 +52,28 @@ aca skill install  # 给 Claude Code、Codex 装上 skill，升级 aca 后再跑
 
 其他支持 Agent Skills 开放标准的 AI Agent 用 `npx skills add YoungsunLi/aca -g` 装，它会问装给哪些 AI Agent；装的是 GitHub 上最新的 skill，不一定和本机 aca 的版本一致。
 
+## 云助手托管实例
+
+系统装在客户内网的 Windows 电脑或服务器上，没有公网 IP，也能用 aca 盘点、传文件、发布、排障和回退。云助手客户端主动连接阿里云，不用向公网开放入站端口，也不用启用远程桌面。
+
+- **权限**：只运行可信阿里云账号生成的注册脚本。该账号能以 SYSTEM 身份执行命令。
+- **数据流向**：脚本和执行结果经过阿里云，发布包和中转文件经过私有 OSS bucket。服务器用有时限的签名 URL 通过公网 HTTPS 读写 OSS，不用在服务器上配置 AccessKey。接入前先确认客户允许这些数据离开内网，见[约束](#约束)。
+- **费用**：托管实例本身不收费。OSS 按存储、请求和公网流出流量等计费。每台服务器下载发布包（包括 `--check`）都会产生公网流出流量。
+
+1. 确认电脑符合[云助手托管要求](https://help.aliyun.com/zh/ecs/user-guide/manage-servers-that-are-not-provided-by-alibaba-cloud)。在[云助手](https://ecs.console.aliyun.com/cloud-assistant/region)选地域，进入「托管实例」创建注册码，在要接入的电脑上以管理员身份运行注册脚本。
+2. 在本机配好[凭证](#凭证和权限)，在 `~/.aca/config.json` 填注册地域，例如 `{"region":"cn-hangzhou"}`。用 `aca instances --managed` 查实例 ID（`mi-` 开头）。`online` 只表示云助手客户端在线。
+3. 发布前用 `aca discover <实例ID>` 盘点这台服务器，按草稿填[配置](#配置)。命令和配置都接受托管实例和 ECS（`i-` 开头）的 ID 或别名。负载均衡的摘出和放回只支持 ECS。
+
 ## 远程桌面
 
-除了 ECS，用 `aca rdp` 还能连接已注册为云助手托管实例的开发机、内网测试虚拟机和其他云上的服务器。云助手客户端主动连到阿里云，aca 通过[会话管理](https://help.aliyun.com/zh/ecs/user-guide/connect-to-an-instance-by-using-session-manager-2/)把本机的 RDP 连接转发到远端的 3389 端口。
+aca 通过[会话管理](https://help.aliyun.com/zh/ecs/user-guide/connect-to-an-instance-by-using-session-manager-2/)把本机的 RDP 连接转发到远端的 3389 端口。会话管理本身不收费，只用远程桌面无需配置 OSS。
 
-- **系统**：远端电脑要能启用 [Windows 远程桌面](https://learn.microsoft.com/zh-cn/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access)，非 ECS 还要符合[云助手托管要求](https://help.aliyun.com/zh/ecs/user-guide/manage-servers-that-are-not-provided-by-alibaba-cloud)。云助手客户端要支持会话管理（Windows 版 2.1.3.256 及以上）。
-- **费用**：托管实例和会话管理本身不收费。只用远程桌面无需配置 OSS。
-- **适用场景**：远程 Vibe Coding、查看任务进度、改配置、排查故障等以文字交互为主的操作。每条会话带宽上限为 200 kbit/s（约 25 KB/s），不适合玩游戏或看视频。服务器能访问 OSS 内网时，传文件用 `aca push`、`aca pull`。
-
-1. **接入云助手**（ECS 跳过）：在[云助手](https://ecs.console.aliyun.com/cloud-assistant/region)选地域，进入「托管实例」创建注册码。在要连接的电脑上以管理员身份运行注册脚本。只用可信阿里云账号生成的脚本，该账号能以 SYSTEM 身份执行命令。
-2. **启用远程桌面**：为阿里云账号开通会话管理，在要连接的电脑上启用 Windows 远程桌面。
-3. **配置本机**：[安装 aca](#安装)，配好[凭证](#凭证和权限)。连接需要 `ecs:DescribeCloudAssistantStatus` 和 `ecs:StartTerminalSession` 两项 RAM 权限。在 `~/.aca/config.json` 填注册地域或 ECS 所在地域，例如 `{"region":"cn-hangzhou"}`。
+1. **启用远程桌面**：非 ECS 电脑先[接入云助手](#云助手托管实例)。为阿里云账号开通会话管理，在要连接的电脑上启用 [Windows 远程桌面](https://learn.microsoft.com/zh-cn/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access)。云助手客户端要支持会话管理（Windows 版 2.1.3.256 及以上）。
+2. **配置本机**：[安装 aca](#安装)，配好[凭证](#凭证和权限)。连接需要 `ecs:DescribeCloudAssistantStatus` 和 `ecs:StartTerminalSession` 两项 RAM 权限。在 `~/.aca/config.json` 填注册地域或 ECS 所在地域，例如 `{"region":"cn-hangzhou"}`。
 
 ### `aca rdp`
 
-用 `aca instances --managed` 查托管实例 ID（另需 `ecs:DescribeManagedInstances`）。`online` 只表示云助手客户端在线。用 `aca rdp <实例ID>` 连接，托管实例的 ID 以 `mi-` 开头，ECS 的以 `i-` 开头。
+用 `aca rdp <实例ID>` 连接。每条会话带宽上限为 200 kbit/s（约 25 KB/s），适合看代码、改配置、排查故障，不适合玩游戏或看视频。传文件用 `aca push`、`aca pull`。
 
 在本机配置里给开发机起个别名 `home`，把示例中的地域和实例 ID 换成自己的：
 
@@ -82,9 +90,9 @@ aca rdp home
 
 ## 配置
 
-配好[凭证](#凭证和权限)后，在 `~/.aca/config.json` 写配置，也可以用 `ACA_CONFIG` 指定文件路径。列出 ECS、按实例 ID 打开远程桌面或执行 PowerShell（不加 `-o`），配置文件只需地域，例如 `{"region":"cn-hangzhou"}`。
+配好[凭证](#凭证和权限)后，在 `~/.aca/config.json` 写配置，也可以用 `ACA_CONFIG` 指定文件路径。列出实例、按实例 ID 打开远程桌面或执行 PowerShell（不加 `-o`），配置文件只需地域，例如 `{"region":"cn-hangzhou"}`。
 
-- 发布前跑 `aca discover`，按草稿填 `instances`、`sites` 和 `services`。默认只查运行中的 Windows ECS，跳过装在 Windows、Program Files 和 ProgramData 目录里的服务。
+- 发布前跑 `aca discover`，按草稿填 `instances`、`sites` 和 `services`。默认只查运行中的 Windows ECS，加 `--managed` 改为只查在线的 Windows 托管实例。aca 跳过装在 Windows、Program Files 和 ProgramData 目录里的服务。
 - **需要 `oss.bucket` 的命令**：`deploy`、`run -o`、`pull`、`push`、`logs`、`events`、`diff`、`certs replace`、`rollback`、`reboot` 和 `lb restore`。`rollback --check`、`reboot --check` 和按指纹换证书的 `--check` 除外。
 
 ```json
@@ -145,7 +153,7 @@ IIS 里挂在站点下的应用程序（IIS 管理器里"添加应用程序"建�
 
 | 产品 | 权限 |
 | --- | --- |
-| ECS | `ecs:DescribeInstances`、`ecs:DescribeCloudAssistantStatus`（`aca rdp` 和 `aca instances` 的云助手状态列）、`ecs:RunCommand`、`ecs:DescribeInvocationResults`、`ecs:StartTerminalSession`（`aca rdp`）、`ecs:DescribeManagedInstances`（仅 `aca instances --managed`） |
+| ECS | `ecs:RunCommand`、`ecs:DescribeInvocationResults`（执行脚本）、`ecs:DescribeInstances`（列出或盘点地域内的 ECS）、`ecs:DescribeManagedInstances`（`aca instances --managed` 和 `aca discover --managed`）、`ecs:DescribeCloudAssistantStatus`（`aca rdp` 和 `aca instances` 的云助手状态列）、`ecs:StartTerminalSession`（`aca rdp`） |
 | OSS | `oss:PutObject`、`oss:GetObject`、`oss:ListObjects`、`oss:GetBucketPolicyStatus`、`oss:DeleteObject`；bucket 开了版本控制时，`run -o`、`pull`、`push`、`logs`、`events`、`diff` 和 `certs replace` 删 OSS 上中转的文件要 `oss:DeleteObjectVersion` |
 | CLB | 站点配了 `clb` 时要：`slb:DescribeLoadBalancerListeners`、`slb:DescribeHealthStatus`；配的是实例 ID 时另要 `slb:DescribeLoadBalancerAttribute`、`slb:SetBackendServers`，是虚拟服务器组 ID 时另要 `slb:DescribeVServerGroupAttribute`、`slb:SetVServerGroupAttribute`、`slb:DescribeRules` |
 | ALB | 站点配了 `alb` 时要：`alb:ListServerGroupServers`、`alb:UpdateServerGroupServersAttribute`、`alb:ListServerGroups`、`alb:ListListeners`、`alb:GetListenerHealthStatus` |
@@ -157,14 +165,15 @@ IIS 里挂在站点下的应用程序（IIS 管理器里"添加应用程序"建�
 
 ## 约束
 
-- **使用 OSS 时，服务器和 bucket 要在同一地域**，服务器走 OSS 内网。本机不能使用默认公网域名时，把 `oss.cname` 设为[绑定到 bucket 的自定义域名](https://help.aliyun.com/zh/oss/user-guide/map-custom-domain-names-5)，如 `files.example.com`。域名要支持 HTTPS，直连 OSS，不经 CDN 缓存，否则 aca 可能读到过期的租约。
+- **bucket 要在 `region` 指定的地域**（ECS 所在地域或托管实例注册地域）。ECS 走 OSS 内网，本机和托管实例走公网。不能用默认公网域名时，把 `oss.cname` 设为[绑定到 bucket 的自定义域名](https://help.aliyun.com/zh/oss/user-guide/map-custom-domain-names-5)，如 `files.example.com`。域名要支持 HTTPS，直连 OSS，不经 CDN 缓存，否则 aca 可能读到过期的租约。
 - **服务器需装有 2.0.0.612 或更新的[云助手客户端](https://help.aliyun.com/zh/ecs/user-guide/install-the-cloud-assistant-agent#775c8cd747xcj)**（2017 年 12 月以来用公共镜像创建的服务器已预装，客户端会自己升级），更早的版本会中止 aca 的命令。
 - **系统区域不是英语（美国）的服务器上，输出里 GBK 以外的字符（如 ä、emoji）会变成问号**，中文不受影响。
 - **Server 2019 及更早的系统上，`aca events` 列不出 .NET 应用记在 .NET Runtime 来源下的日志**，崩溃那条除外。
 - **站点目录和服务目录必须是本地盘上的普通目录**，不能是磁盘根目录或 UNC 路径，也不要嵌套在另一个站点或服务的目录里（[站点下的应用程序](#站点下的应用程序)除外）：备份和发布记录放在它旁边。
 - **别手动删目录旁的 `<目录>.bak-<时间>` 备份和 `<目录>.aca-*` 文件**：如果记录显示有服务器缺少这次回退需要的备份，aca 会在回退第一台服务器前停下。记录不全时，aca 仍可能跳过一次发布，恢复出从没发布过的混合版本。
 - **本机和服务器要在同一时区**：预检查拿包里的文件时间和服务器上的比，看是不是拿错了旧构建，zip 里存的是本地时间。
-- **发布包（`--check` 也会上传）按 SHA-256 命名留在 OSS 的 `oss.prefix` 下**，aca 不删，要在 bucket 上配生命周期规则按天清理；`--from-stage` 从这里取预发布站发过的包，天数要长于从发预发布站到发正式站的间隔。
+- **`exclude` 不过滤传输的文件**：即使只做 `deploy --check`，aca 也会把本机的包上传到 OSS，每台目标服务器都会下载并解压整个包。不能交给客户的密钥和配置要在打包前移出发布目录。
+- **发布包按 SHA-256 命名留在 OSS 的 `oss.prefix` 下**，aca 不删，要在 bucket 上配生命周期规则按天清理；`--from-stage` 从这里取预发布站发过的包，天数要长于从发预发布站到发正式站的间隔。
 - **bucket 要私有，防盗链要允许空 Referer**（服务器下载包时不带 Referer）：发布包不加密，aca 每次发布前确认匿名读不到，否则报错退出。
 - **`run -o`、`pull`、`push`、`logs`、`events`、`diff` 和 `certs replace` 经 OSS 中转文件**：aca 用一次性密钥加密、用完就删，但密钥和 PFX 密码留在云助手的执行记录里，看得到执行记录的人也看得到它们。
 - **同一个站点或服务同时只能有一个发布或回退**：aca 靠 OSS 上 `oss.prefix` 下的租约互斥，几个人发同一批站点时要配同一个 bucket 和 `oss.prefix`，否则挡不住同时发。
@@ -179,7 +188,8 @@ IIS 里挂在站点下的应用程序（IIS 管理器里"添加应用程序"建�
 aca instances                                   # 列出当前地域的 ECS 和云助手客户端版本
 aca instances --managed                         # 只列当前地域的云助手托管实例和连接状态
 aca discover                                    # 列出运行中的 Windows ECS 上的站点和服务，给出配置草稿
-aca discover web1 web2                          # 只看这几台
+aca discover --managed                          # 只盘点在线的 Windows 托管实例
+aca discover web1 web2                          # 只查指定的服务器，可混用 ECS 和托管实例
 aca sites                                       # 列出配置里的站点和它们的项目、发布目录、服务器
 aca services                                    # 列出配置里的 Windows 服务和它们在服务器上的目录
 ```
@@ -318,7 +328,9 @@ aca 在配置里站点所在的每台服务器上，按每个运行中站点（�
 
 ### `aca certs replace`
 
-aca 在同一批服务器上，把正在用同名证书（按证书使用者名称，如 `*.a.com`）的 https 绑定全部换成这张证书，没登记的站点也换，旧证书留在服务器上。
+**配置里的站点用到了托管实例时，必须用 `--instances` 指定服务器**（如 `aca certs replace ./a.pfx --instances web1 office --check`）。只能选配置里站点所在的服务器。全是 ECS 时默认全选。用 PFX 或 `--from-cloud` 时，即使只是 `--check`、服务器上没有匹配的绑定，aca 也会把私钥发到每台选中的服务器。
+
+aca 在选中的服务器上，把正在用同名证书（按证书使用者名称，如 `*.a.com`）的 https 绑定全部换成这张证书，没登记的站点也换，旧证书留在服务器上。
 
 - **换的单位是 HTTP.sys 的绑定条目而不是站点**：不带 SNI 的绑定共用一个 IP:端口 条目，换其中一个站点就是全换，`--check` 会列出每个条目上的站点。
 - **要换的条目里有 IIS 默认值以外的 HTTP.sys 设置时**（客户端证书协商、吊销检查等），aca 报错，这台服务器一条都不换，后面的服务器也不再处理，`--check` 也一样：换证书会把这些设置丢掉，这种条目要手工换。

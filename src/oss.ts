@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import OSS from 'ali-oss';
-import type { Config } from './config.ts';
+import { type Config, instanceId, isManaged } from './config.ts';
 import type { RunResult } from './ecs.ts';
 
 // 每次都向凭证链要：STS 类凭证会过期，链会在快过期时换新的
 async function options({ region, oss, credential }: Config, internal = false) {
   const { accessKeyId, accessKeySecret, securityToken } = await credential.getCredential();
-  // SDK 优先用 endpoint，即使开了 internal；给服务器签 URL 时不能传公网域名
+  // SDK 优先用 endpoint，即使开了 internal；给 ECS 签 URL 时不能传公网域名
   const endpoint = !internal && oss.cname ? `https://${oss.cname}` : undefined;
   return {
     region: `oss-${region}`, bucket: oss.bucket, secure: true, authorizationV4: true, internal, endpoint, cname: !!endpoint,
@@ -83,9 +83,11 @@ export async function remove(cfg: Config, objectName: string, versionId: string 
   await new OSS(await options(cfg)).delete(objectName, { versionId } as OSS.RequestOptions);
 }
 
-// 内网签名 URL：ECS 与 bucket 同地域时走内网，免流量费且更快
-export async function signForEcs(cfg: Config, objectName: string, expires: number, method: 'GET' | 'PUT' = 'GET'): Promise<string> {
-  const opts = await options(cfg, true);
+// 托管实例不一定能访问 OSS 内网；同地域 ECS 走内网免流量费。
+export const serverNetwork = (cfg: Config, instance: string) => isManaged(instanceId(cfg.instances, instance)) ? 'public' : 'internal';
+
+export async function signForServer(cfg: Config, instance: string, objectName: string, expires: number, method: 'GET' | 'PUT' = 'GET'): Promise<string> {
+  const opts = await options(cfg, serverNetwork(cfg, instance) === 'internal');
   // SDK 能签出超过 OSS 上限的 URL，不能等脚本执行完上传输出时才发现
   const max = opts.stsToken ? 43_200 : 604_800;
   if (expires > max) throw new Error(`OSS V4 signed URLs for these credentials allow at most ${max} seconds; shorten --timeout with --output`);
@@ -107,13 +109,14 @@ export type OssVars = { URL: string; KEY: string; IV: string };
  */
 export async function viaOss<T>(
   cfg: Config,
+  instance: string,
   kind: string,
   expires: number,
   run: (vars: OssVars) => Promise<RunResult>,
   read: (stream: Readable) => Promise<T>,
 ): Promise<{ result: RunResult; got?: T }> {
   const { key, iv, objectName, removeObject } = encryptedObject(cfg, kind);
-  const url = await signForEcs(cfg, objectName, expires, 'PUT');
+  const url = await signForServer(cfg, instance, objectName, expires, 'PUT');
   let versionId: string | undefined;
   try {
     const result = await run({ URL: url, KEY: key.toString('base64'), IV: iv.toString('base64') });
@@ -146,8 +149,8 @@ export function sha256Stream() {
   return { hash, stream };
 }
 
-/** sha256 是明文的，服务器解密后按它核对；sign 签的是服务器下载用的内网 URL */
-export type Encrypted = { key: string; sha256: string; sign(expires: number): Promise<string>; remove(): Promise<void> };
+/** sha256 是明文的，服务器解密后按它核对。 */
+export type Encrypted = { key: string; sha256: string; sign(instance: string, expires: number): Promise<string>; remove(): Promise<void> };
 
 /**
  * 本机的文件或内容经 OSS 送到服务器：用一次性密钥加密后上传，bucket 被别人读到也看不到内容，IV 放在密文前 16 字节。
@@ -170,7 +173,11 @@ export async function uploadEncrypted(cfg: Config, kind: string, source: string 
   } finally {
     rmSync(tmp, { force: true });
   }
-  return { key: key.toString('base64'), sha256: hash.digest('hex'), sign: (expires) => signForEcs(cfg, objectName, expires), remove: () => removeObject(versionId) };
+  return {
+    key: key.toString('base64'), sha256: hash.digest('hex'),
+    sign: (instance, expires) => signForServer(cfg, instance, objectName, expires),
+    remove: () => removeObject(versionId),
+  };
 }
 
 function time(value: string, what: string): number {

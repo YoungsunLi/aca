@@ -1,18 +1,20 @@
 ---
 name: aca
-description: 用 aca CLI 管理阿里云 ECS（Windows Server），发布 IIS 站点和 Windows 服务，也能打开云助手托管实例的远程桌面。当用户要求列出服务器、盘点服务器上的站点和服务、排查服务器的问题或给服务器做体检（磁盘、进程、端口、补丁、备份等）、在服务器上执行 PowerShell、看服务器上的日志、打开服务器远程桌面、拉取文件或把文件传到服务器上、查当前版本、比对几台服务器上的文件、查或换 SSL 证书、重启服务器、或发布/回退 IIS 站点和 Windows 服务时使用。
+description: 用 aca CLI 管理阿里云 Windows ECS 和云助手托管实例（包括内网电脑和服务器），发布 IIS 站点和 Windows 服务。当用户要求列出服务器、盘点服务器上的站点和服务、排查服务器的问题或给服务器做体检（磁盘、进程、端口、补丁、备份等）、在服务器上执行 PowerShell、看服务器上的日志、打开服务器远程桌面、拉取文件或把文件传到服务器上、查当前版本、比对几台服务器上的文件、查或换 SSL 证书、重启服务器、或发布/回退 IIS 站点和 Windows 服务时使用。
 ---
 
-# aca：阿里云 ECS / IIS 与 Windows 服务发布
+# aca：Windows ECS 和云助手托管实例运维与发布
 
-前提：aca 用 `npm install -g @ninesols/aca-cli` 安装，找不到命令就请用户先装。配置文件是 `ACA_CONFIG` 指向的文件或 `~/.aca/config.json`，凭证来自环境变量或 `aliyun configure` 写的 `~/.aliyun/config.json`。没有配置文件时，问用户地域，先配 `region`。缺站点或服务配置时（包括查 `status`、`certs`），按发布流程第 1 步跑 `aca discover`。`rdp` 不用 OSS；`run -o`、`pull`、`push` 等需要 OSS 的命令缺 `oss.bucket` 时再问用户。
+前提：aca 用 `npm install -g @ninesols/aca-cli` 安装，找不到命令就请用户先装。配置文件是 `ACA_CONFIG` 指向的文件或 `~/.aca/config.json`，凭证来自环境变量或 `aliyun configure` 写的 `~/.aliyun/config.json`。没有配置文件时，问用户地域，先配 `region`。缺站点或服务配置时（包括查 `status`、`certs`），按发布流程第 1 步盘点。`rdp` 不用 OSS；`run -o`、`pull`、`push` 等需要 OSS 的命令缺 `oss.bucket` 时再问用户。托管实例用公网 HTTPS 访问私有 bucket，和本机共用 `oss.cname`（如有），不用开公共读。
 
 ## 权限
 
 云助手以 SYSTEM 身份执行，`aca run` 等于生产服务器上的管理员 shell。
 
-- 会改服务器的只在用户本轮明确要求时做，其余命令、各命令的 `--check` 和只查询的 `aca run` 脚本直接做：
+- 会改服务器的只在用户本轮明确要求时做。只查询的 `aca run` 脚本和其他只读命令可直接做，`--check` 也一样（下述涉及托管实例的发布和换证书除外）：
   - `deploy`、`rollback`、`reboot`、`certs replace`：先 `--check`，把输出给用户看，确认后再做；
+  - 发布目标含托管实例时，跑 `deploy --check` 前先让用户确认发布包和接收服务器，说明每台服务器都会下载并解压整个包，`exclude` 里的密钥和配置也会传过去；
+  - 配置里的站点用到了托管实例时，`certs replace` 要先让用户确认服务器名单，预检查和实换都用同一份 `--instances <实例ID或别名...>`。用 PFX 或 `--from-cloud` 时，`--check` 也会把私钥发给每台选中的服务器，没匹配绑定的也会收到；
   - `lb restore`：先确认那台服务器上的站点正常，用户同意后再放回；
   - `aca push`：先把目标服务器、本机文件和服务器上的路径给用户确认；
   - `aca run` 里写文件、改 IIS 或服务、装东西、重启之类的：脚本先备份要改的东西，把目标服务器、完整脚本和退回用的脚本给用户看，确认后再执行；
@@ -30,7 +32,7 @@ description: 用 aca CLI 管理阿里云 ECS（Windows Server），发布 IIS �
 参数见 `aca <命令> --help`。
 
 - `aca instances` — 列出当前地域的 ECS；加 `--managed` 改为只列托管实例（`mi-` 开头）。`online` 只表示云助手客户端在线。
-- `aca discover [实例ID或别名...]` — 盘点服务器上的 IIS 站点和 Windows 服务，附上配置里还没有的站点和服务的配置草稿。不指定服务器时只查运行中的 Windows ECS。
+- `aca discover [实例ID或别名...]` — 盘点 IIS 站点和 Windows 服务，附上配置草稿。只查指定服务器时直接给 ID 或别名（两种实例可混用）；不指定时默认查运行中的 Windows ECS，加 `--managed` 改为查在线的 Windows 托管实例。
 - `aca sites`、`aca services` — 配置里的站点和服务。用户说的通常是项目名或发布目录名，要靠这两张表对应到站点名、服务名；一个项目常有正式、测试几个站，发之前让用户确认是哪个。站点下的应用程序写成 `站点名/路径`，发它只停它自己的应用池
 - `aca run <实例ID或别名> --file <脚本文件> [-t 秒] [-o 本地文件]` — 在服务器上执行 PowerShell，非 0 退出码表示失败：
   - 脚本先写进系统临时目录下的 UTF-8 文件再用 `--file` 发，不写在命令行上；
@@ -39,7 +41,7 @@ description: 用 aca CLI 管理阿里云 ECS（Windows Server），发布 IIS �
   - 脚本不能等输入（缺必填参数、`Read-Host`、确认提示），Server 2012、2012 R2 上会挂到超时；
   - 以 3010 或 3009 退出会让云助手客户端重启或关掉服务器，别把安装程序的退出码原样 `exit` 出去，要重启用 `aca reboot`；
   - 输出超过 24 KB 会丢掉中间：要读的先在脚本里筛选，要拿全的加 `-o <本地文件>`；要解析的数据写成 TSV、CSV 或 JSON，默认的表格会截断长列。
-- `aca rdp <实例ID或别名>` — 打开 Windows ECS 或托管实例的远程桌面，用后台方式启动；仅开隧道时，用完停止后台进程。单条会话只有 200 kbit/s（约 25 KB/s）。传文件用 `aca pull`、`aca push`，服务器要能访问 OSS 内网。
+- `aca rdp <实例ID或别名>` — 打开 Windows ECS 或托管实例的远程桌面，用后台方式启动；仅开隧道时，用完停止后台进程。单条会话只有 200 kbit/s（约 25 KB/s）。传文件用 `aca pull`、`aca push`。
 - `aca pull <实例ID或别名> <服务器上的文件> [本地路径]` — 把服务器上的一个文件拉到本机，不受输出上限限制
 - `aca push <实例ID或别名> <本机文件> <服务器上的绝对路径>` — 把本机的一个文件送到服务器上，不受脚本上限限制
 - `aca logs <站点> [-n 行数] [--since 时间] [--until 时间] [--httperr]` — 查 IIS 访问记录先用它。日志里的时间是 UTC，`--since`、`--until` 写本机时间。
@@ -50,7 +52,7 @@ description: 用 aca CLI 管理阿里云 ECS（Windows Server），发布 IIS �
 - `aca diff <站点或服务> [目录或文件]` — 按内容哈希比对每台服务器上的文件，几台服务器表现不一样时用。站点目录里的日志、上传文件每台服务器本来就不一样，先比 `bin` 往往就够；服务只比 dll、exe 和 .NET Core 的 runtimeconfig、deps 两种 json，`exclude` 的路径不比
 - `aca certs` — 每台服务器上运行中站点的每个 https 绑定实际返回的证书；`handshake failed` 且连接被重置，多半是这个绑定用的证书已从服务器上删掉
 - `aca certs cloud` — 数字证书管理服务里没过期的证书
-- `aca certs replace <pfx> --password-file <文件> [--check]`、`aca certs replace --from-cloud <证书 ID> [--check]` — 把用着同名证书的 https 绑定全部换成这张证书；证书在数字证书管理服务里（续期后多半如此）时用 `--from-cloud`；报 `does not expire later` 多半是拿错了文件
+- `aca certs replace <pfx> --password-file <文件> [--check]`、`aca certs replace --from-cloud <证书 ID> [--check]` — 把选中服务器上用着同名证书的 https 绑定全部换成这张证书；证书在数字证书管理服务里（续期后多半如此）时用 `--from-cloud`；报 `does not expire later` 多半是拿错了文件
 - `aca deploy <站点或服务> [目录或 zip] [--check] [-m "<提交范围或分支>"] [--from-stage]` — 见发布流程
 - `aca rollback <站点或服务> [发布 ID] [--check]` — 不给发布 ID 只撤最近一次发布；给了就撤掉那次和之后的每次，不能只撤中间的一次：
   - 用户说"退到某一版"时，要给的是那一版之后第一次发布的 ID，先拿 `--check` 的输出和用户对清楚；每台服务器只留最近 `keep` 份备份（默认 5），更早的只能重发旧构建；
@@ -62,7 +64,7 @@ description: 用 aca CLI 管理阿里云 ECS（Windows Server），发布 IIS �
 
 ## 发布流程
 
-1. 站点必须在配置的 `sites` 里、服务在 `services` 里，不在的不能发。要加新的，先跑 `aca discover` 看它在每台服务器上的状态、目录和最新文件，同名站点在别的服务器上可能是早已停用的副本；草稿给用户确认后再写进配置。
+1. 站点必须在配置的 `sites` 里、服务在 `services` 里，不在的不能发。要加新的，先用 `aca discover` 盘点对应的服务器（盘点全部托管实例加 `--managed`），看状态、目录和最新文件，同名站点在别的服务器上可能是早已停用的副本；草稿给用户确认后再写进配置。
 2. 发布要带 `-m` 时，`--check` 也带上同一份说明，才能检查命令是否超长。预检查结果尤其要指出 `New DLLs`（可能发错了站点或服务）和 `Source maps in package`（发布从不删除服务器上的文件，发上去后再发不带 source map 的包也清不掉）。`References this deploy breaks` 多半是升级了 NuGet 包没带绑定重定向：让用户在项目配置里补上，包带着环境配置再发。
 3. 确认时告诉用户发布会让站点或服务停几秒到几十秒。配了 `stage` 的正式站用 `--from-stage`（`--check` 时也加上），发的是预发布站验证过的那个包。报错里有 `without credentials` 时停下来告诉用户，不要自己改 bucket 的权限或防盗链：里面可能有别的文件要公开。
 4. 某台服务器发布失败时，aca 不再发后面的服务器，已发布的不会自动回退，失败的那台服务器上会重新启动站点或服务。首页 5xx 或连不上且和发布前不同也算失败；发布前后一样的 5xx 不算，但要告诉用户这个站首页本来就不正常。

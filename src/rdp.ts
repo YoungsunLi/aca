@@ -1,4 +1,4 @@
-import { type Config, instanceId } from './config.ts';
+import { type Config, instanceId, isInstanceId } from './config.ts';
 import { Ecs } from './ecs.ts';
 import { assertNoGateway, loopbackAddress, startMstsc } from './mstsc.ts';
 import { forwardPort } from './session.ts';
@@ -15,7 +15,7 @@ export async function rdp(cfg: Config, name: string, opts: RdpOptions): Promise<
     size = { width: Number(m[1]), height: Number(m[2]) };
   }
   // 别名打错时不要发到 API，否则 404 看不出是配置问题。
-  if (!Object.hasOwn(cfg.instances, name) && !name.startsWith('i-') && !name.startsWith('mi-')) {
+  if (!Object.hasOwn(cfg.instances, name) && !isInstanceId(name)) {
     const aliases = Object.keys(cfg.instances);
     throw new Error(`No instance "${name}" in the config${aliases.length ? `; configured aliases: ${aliases.join(', ')}` : ''}`);
   }
